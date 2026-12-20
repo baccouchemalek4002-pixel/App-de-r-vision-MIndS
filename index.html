@@ -2488,6 +2488,7 @@
     setTimeout(() => { el.remove(); }, duration);
   }
 
+let openModalStack = [];
   let activeModalReturnFocus = null;
   let confirmCancelResolver = null;
 
@@ -2495,6 +2496,12 @@
     const el = $(id);
     if (!el) return;
     activeModalReturnFocus = document.activeElement;
+    openModalStack = openModalStack.filter((mid) => mid !== id);
+    openModalStack.push(id);
+    openModalStack.forEach((mid, i) => {
+      const m = $(mid);
+      if (m) m.style.zIndex = String(100 + (i + 1) * 10);
+    });
     el.classList.remove('hidden');
     const firstInput = el.querySelector('input:not([type="hidden"]):not(:disabled), select:not(:disabled), button:not([data-close]):not(:disabled)');
     if (firstInput) setTimeout(() => firstInput.focus(), 30);
@@ -2504,6 +2511,8 @@
     const el = $(id);
     if (!el) return;
     el.classList.add('hidden');
+    el.style.zIndex = '';
+    openModalStack = openModalStack.filter((mid) => mid !== id);
     if (id === 'modal-confirm' && confirmCancelResolver) {
       const fn = confirmCancelResolver;
       confirmCancelResolver = null;
@@ -5052,8 +5061,12 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
-        if (openModals.length > 0) closeModal(openModals[openModals.length - 1].id);
+        if (openModalStack.length > 0) {
+          closeModal(openModalStack[openModalStack.length - 1]);
+        } else {
+          const openModals = document.querySelectorAll('.modal-backdrop:not(.hidden)');
+          if (openModals.length > 0) closeModal(openModals[openModals.length - 1].id);
+        }
       }
     });
 
