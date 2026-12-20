@@ -2126,6 +2126,16 @@
         <div class="divider"></div>
         <div class="profile-section-title">Synchronisation & Sauvegardes</div>
         <div id="sync-detail-box" class="form-info small"></div>
+        <div id="sync-blocked-box" class="form-error hidden" style="display:flex; flex-direction:column; gap:8px;">
+          <div>
+            <strong>⚠️ Opération bloquée dans la file hors-ligne</strong><br>
+            <span id="sync-blocked-desc" class="xs"></span>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="btn btn-sm" id="btn-retry-blocked">↻ Réessayer</button>
+            <button type="button" class="btn btn-danger-soft btn-sm" id="btn-skip-blocked">✕ Ignorer cette opération</button>
+          </div>
+        </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
           <button type="button" class="btn btn-sm" id="btn-sync-now">🔄 Synchroniser maintenant</button>
           <button type="button" class="btn btn-sm" id="btn-export-json">💾 Exporter JSON complet</button>
@@ -2239,6 +2249,7 @@
   const PULL_COOLDOWN_MS = 30000;
   const FULL_SYNC_INTERVAL_MS = 6 * 3600 * 1000;
   let lastSyncErrorMsg = '';
+  let blockedQueueOp = null;
   let syncStatus = 'synced'; // 'synced' | 'syncing' | 'pending' | 'offline' | 'error'
   let audioCtx = null;
 
@@ -2672,6 +2683,33 @@ let openModalStack = [];
     return set;
   }
 
+  function getQueueOpKey(op) {
+    if (!op) return '';
+    return op.opId || `${op.table}:${op.action}:${op.id}:${op.ts || 0}`;
+  }
+
+  function describeQueueOp(op) {
+    if (!op) return 'Opération inconnue';
+    const subjMap = getSubjectMap();
+    if (op.table === 'profiles') return 'Mise à jour du profil';
+    if (op.table === 'subjects') {
+      const name = op.payload?.name || subjMap.get(op.id)?.name || '';
+      const label = name ? ` « ${name} »` : '';
+      return op.action === 'delete'
+        ? `Suppression de la matière${label}`
+        : `Enregistrement de la matière${label}`;
+    }
+    if (op.table === 'sessions') {
+      if (op.action === 'delete') return 'Suppression d\'une session';
+      const rawDate = String(op.payload?.session_date || '');
+      const datePart = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? ` du ${formatDateFr(rawDate)}` : '';
+      const subjName = subjMap.get(op.payload?.subject_id)?.name || '';
+      const subjPart = subjName ? ` (${subjName})` : '';
+      return `Enregistrement d'une session${datePart}${subjPart}`;
+    }
+    return `${op.action} (${op.table})`;
+  }
+
   function enqueueOp(table, action, id, payload = null, meta = null) {
     if (!state.user) return;
     const now = Date.now();
@@ -2680,6 +2718,9 @@ let openModalStack = [];
       if (idx >= 0) {
         state.queue[idx].payload = Object.assign({}, state.queue[idx].payload, payload);
         state.queue[idx].ts = now;
+        if (blockedQueueOp && blockedQueueOp.key === getQueueOpKey(state.queue[idx])) {
+          blockedQueueOp = null;
+        }
       } else {
         state.queue.push({ opId: generateUUID(), table, action: 'upsert', id, payload, ts: now });
       }
@@ -2693,6 +2734,9 @@ let openModalStack = [];
       if (!alreadyDel) {
         state.queue.push({ opId: generateUUID(), table, action: 'delete', id, payload: null, ts: now });
       }
+      if (blockedQueueOp && !state.queue.some((op) => getQueueOpKey(op) === blockedQueueOp.key)) {
+        blockedQueueOp = null;
+      }
     }
     saveQueue();
     if (navigator.onLine && sb) {
@@ -2705,7 +2749,10 @@ let openModalStack = [];
   function setSyncStatus(status, errMsg = '') {
     syncStatus = status;
     if (errMsg) lastSyncErrorMsg = errMsg;
-    else if (status === 'synced') lastSyncErrorMsg = '';
+    else if (status === 'synced') {
+      lastSyncErrorMsg = '';
+      blockedQueueOp = null;
+    }
     updateSyncPill();
   }
 
@@ -2743,6 +2790,20 @@ let openModalStack = [];
       const rt = realtimeChannel ? 'actif' : 'inactif';
       detail.textContent = `Statut : ${label} · Temps réel : ${rt} · Dernière synchro : ${last}`
         + (lastSyncErrorMsg ? ` · Détail : ${lastSyncErrorMsg}` : '');
+    }
+
+    const blockedBox = $('sync-blocked-box');
+    const blockedDesc = $('sync-blocked-desc');
+    if (blockedBox && blockedDesc) {
+      const head = state.queue[0];
+      const activeBlocked = blockedQueueOp && head && getQueueOpKey(head) === blockedQueueOp.key ? blockedQueueOp : null;
+      blockedBox.classList.toggle('hidden', !activeBlocked);
+      if (activeBlocked) {
+        const behind = Math.max(0, state.queue.length - 1);
+        const behindTxt = behind > 0 ? ` · ${behind} autre(s) opération(s) en attente derrière` : '';
+        const codeTxt = activeBlocked.code ? ` [${activeBlocked.code}]` : '';
+        blockedDesc.textContent = `${describeQueueOp(head)} — Erreur${codeTxt} : ${activeBlocked.message}${behindTxt}`;
+      }
     }
   }
 
@@ -2799,10 +2860,17 @@ let openModalStack = [];
     return Math.min(max, Math.max(min, n));
   }
 
-  async function flushQueue() {
+  async function flushQueue(manual = false) {
     if (isFlushing || !sb || !state.user || !navigator.onLine) return;
     if (state.queue.length === 0) {
+      blockedQueueOp = null;
       setSyncStatus('synced');
+      return;
+    }
+
+    const headKey = getQueueOpKey(state.queue[0]);
+    if (!manual && blockedQueueOp && blockedQueueOp.key === headKey) {
+      setSyncStatus('error', blockedQueueOp.message);
       return;
     }
 
@@ -2817,6 +2885,7 @@ let openModalStack = [];
           break;
         }
         const op = state.queue[0];
+        const opKey = getQueueOpKey(op);
         let error = null;
 
         try {
@@ -2848,34 +2917,97 @@ let openModalStack = [];
               if (!refRes.error) continue;
             } catch (_e) { /* ignore */ }
           }
-          // Erreur SQL permanente (évite de bloquer indéfiniment la file)
+          // Erreur SQL permanente
           console.error('Erreur synchro Supabase permanente :', op, error);
           const msg = error.message || 'Erreur inconnue';
           // Si FK manquante sur session (matière déjà supprimée ailleurs), écarter proprement
           if (error.code === '23503' && op.table === 'sessions') {
             state.queue.shift();
+            if (blockedQueueOp && blockedQueueOp.key === opKey) blockedQueueOp = null;
             saveQueue();
             continue;
           }
+          const wasSameBlocked = blockedQueueOp && blockedQueueOp.key === opKey;
+          blockedQueueOp = {
+            key: opKey,
+            table: op.table,
+            action: op.action,
+            id: op.id,
+            code: error.code || '',
+            message: msg
+          };
           setSyncStatus('error', msg);
-          showToast(`Synchro interrompue : ${msg}`, 'error');
+          if (manual || !wasSameBlocked) {
+            showToast(`Synchro bloquée : ${msg}`, 'error', {
+              actionLabel: 'Gérer',
+              onAction: () => {
+                if ($('modal-profile').classList.contains('hidden')) openProfileModal();
+              }
+            });
+          }
           break;
         }
 
+        if (blockedQueueOp && blockedQueueOp.key === opKey) blockedQueueOp = null;
         state.queue.shift();
         saveQueue();
       }
 
       if (state.queue.length === 0 && navigator.onLine) {
+        blockedQueueOp = null;
         state.lastSyncedAt = new Date().toISOString();
         saveLocalCache();
         setSyncStatus('synced');
       }
     } finally {
       isFlushing = false;
+      updateSyncPill();
     }
   }
 
+  async function skipBlockedQueueOp() {
+    if (isFlushing || !blockedQueueOp || state.queue.length === 0) return;
+    const op = state.queue[0];
+    const expectedKey = blockedQueueOp.key;
+    if (getQueueOpKey(op) !== expectedKey) {
+      blockedQueueOp = null;
+      updateSyncPill();
+      return;
+    }
+    const desc = describeQueueOp(op);
+    const res = await showConfirm({
+      title: 'Ignorer l\'opération bloquée',
+      message: `Retirer « ${desc} » de la file d'attente ? Elle ne sera pas envoyée à Supabase et les opérations suivantes pourront reprendre. (Tu peux exporter un JSON complet avant si tu veux garder une copie locale.)`,
+      okLabel: 'Ignorer et continuer',
+      okDanger: true,
+      cancelLabel: 'Annuler'
+    });
+    if (res !== 'ok') return;
+    if (state.queue.length > 0 && getQueueOpKey(state.queue[0]) === expectedKey) {
+      state.queue.shift();
+    }
+    blockedQueueOp = null;
+    lastSyncErrorMsg = '';
+    saveQueue();
+    if (state.queue.length > 0) {
+      if (navigator.onLine && sb) {
+        await flushQueue(true);
+        if (state.queue.length === 0 && !blockedQueueOp) {
+          await pullFromServer(false, { forceFull: true });
+          showToast('Opération ignorée · file restante synchronisée ✓', 'success');
+        }
+      } else {
+        setSyncStatus('offline');
+        showToast('Opération ignorée. Les suivantes partiront au retour du réseau.', 'info');
+      }
+    } else {
+      setSyncStatus(navigator.onLine ? 'synced' : 'offline');
+      if (navigator.onLine && sb) {
+        await pullFromServer(false, { forceFull: true });
+      }
+      showToast('Opération ignorée et file débloquée ✓', 'info');
+    }
+  }
   function computeDeltaSinceIso() {
     let maxUpdatedMs = 0;
     const allRows = [state.profile, ...state.subjects, ...state.sessions];
@@ -2907,7 +3039,7 @@ let openModalStack = [];
     try {
       // 1. Pousser d'abord nos changements locaux en attente
       if (state.queue.length > 0) {
-        await flushQueue();
+        await flushQueue(!silent);
       }
 
       const uid = state.user.id;
@@ -3023,6 +3155,7 @@ let openModalStack = [];
       saveLocalCache();
 
       if (state.queue.length === 0) setSyncStatus('synced');
+      else if (blockedQueueOp && getQueueOpKey(state.queue[0]) === blockedQueueOp.key) setSyncStatus('error', blockedQueueOp.message);
       else setSyncStatus(navigator.onLine ? 'pending' : 'offline');
 
       if (hasChanges) {
@@ -4746,6 +4879,7 @@ let openModalStack = [];
     lsRemove(LAST_USER_KEY);
     lastPullAt = 0;
     lastFullPullAt = 0;
+    blockedQueueOp = null;
     state.user = null;
     state.profile = null;
     state.subjects = [];
@@ -4798,7 +4932,7 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.3';
+  const APP_VERSION = '5.4';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
@@ -5305,8 +5439,27 @@ let openModalStack = [];
         return;
       }
       const ok = await pullFromServer(false);
-      if (ok) showToast('Synchronisation complète ✓', 'success');
+      if (ok && !blockedQueueOp) showToast('Synchronisation complète ✓', 'success');
     });
+    $('btn-retry-blocked').addEventListener('click', async () => {
+      if (!navigator.onLine) {
+        showToast('Reconnecte-toi à internet pour réessayer.', 'warning');
+        return;
+      }
+      const btn = $('btn-retry-blocked');
+      btn.disabled = true;
+      btn.textContent = 'Réessai…';
+      try {
+        await flushQueue(true);
+        if (state.queue.length === 0) {
+          showToast('File débloquée et synchronisée ✓', 'success');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '↻ Réessayer';
+      }
+    });
+    $('btn-skip-blocked').addEventListener('click', skipBlockedQueueOp);
     $('btn-export-json').addEventListener('click', () => {
       exportFullJsonBackup();
       showToast('Sauvegarde JSON téléchargée ✓', 'success');
