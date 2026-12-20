@@ -3,7 +3,7 @@
  * ============================================================ */
 'use strict';
 
-const CACHE_NAME = 'chronorevision-shell-v2';
+const CACHE_NAME = 'chronorevision-shell-v3';
 
 // Fichiers locaux essentiels (chemins relatifs compatibles Netlify & GitHub Pages)
 const LOCAL_ASSETS = [
