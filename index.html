@@ -1578,17 +1578,6 @@
       <section id="tab-timer" role="tabpanel" aria-label="Minuteur">
         <div class="timer-layout">
           <div class="card timer-card">
-            <div class="segmented" role="group" aria-label="Mode du minuteur">
-              <button type="button" id="mode-stopwatch" class="active">Chronomètre</button>
-              <button type="button" id="mode-pomodoro">Pomodoro</button>
-            </div>
-
-            <div id="pomo-phases" class="chips hidden" style="margin-top:12px; justify-content:center;">
-              <button type="button" class="chip active" data-phase="focus">Focus (<span id="lbl-pomo-focus">25</span> min)</button>
-              <button type="button" class="chip" data-phase="short">Pause courte (<span id="lbl-pomo-short">5</span> min)</button>
-              <button type="button" class="chip" data-phase="long">Pause longue (<span id="lbl-pomo-long">15</span> min)</button>
-            </div>
-
             <div id="timer-ring-wrap" class="timer-ring-wrap">
               <svg class="timer-ring-svg" viewBox="0 0 240 240" aria-hidden="true">
                 <circle class="timer-ring-bg" cx="120" cy="120" r="108"></circle>
@@ -1788,7 +1777,6 @@
             <select id="filter-source" class="select" aria-label="Filtrer par origine">
               <option value="all">Toutes origines</option>
               <option value="chrono">Chrono</option>
-              <option value="pomodoro">Pomodoro</option>
               <option value="manual">Manuelle</option>
             </select>
             <input id="filter-search" class="input" type="search" placeholder="Chercher chapitre, note…" aria-label="Rechercher dans l'historique">
@@ -2086,23 +2074,6 @@
           </div>
         </div>
 
-        <div class="divider"></div>
-        <div class="profile-section-title">Durées Pomodoro (minutes)</div>
-        <div class="form-grid" style="grid-template-columns:repeat(3, minmax(0,1fr));">
-          <div class="field">
-            <label for="prof-pomo-focus">Focus</label>
-            <input id="prof-pomo-focus" class="input tabular" type="number" min="5" max="120">
-          </div>
-          <div class="field">
-            <label for="prof-pomo-short">Pause courte</label>
-            <input id="prof-pomo-short" class="input tabular" type="number" min="1" max="30">
-          </div>
-          <div class="field">
-            <label for="prof-pomo-long">Pause longue</label>
-            <input id="prof-pomo-long" class="input tabular" type="number" min="5" max="60">
-          </div>
-        </div>
-
         <div style="display:flex; justify-content:flex-end;">
           <button type="button" class="btn btn-primary btn-sm" id="btn-save-profile">Enregistrer les préférences</button>
         </div>
@@ -2251,7 +2222,6 @@
   let lastSyncErrorMsg = '';
   let blockedQueueOp = null;
   let syncStatus = 'synced'; // 'synced' | 'syncing' | 'pending' | 'offline' | 'error'
-  let audioCtx = null;
 
   const state = {
     user: null, // { id, email }
@@ -2272,14 +2242,11 @@
     profileAccentPick: '#4F46E5',
     secureDelete: null, // { mode: 'subject'|'reset', subjectId, step, backupDownloaded }
     timer: {
-      mode: 'stopwatch', // 'stopwatch' | 'pomodoro'
-      pomoPhase: 'focus', // 'focus' | 'short' | 'long'
       running: false,
       startedAt: null,
       firstStartedAt: null,
       lastStoppedAt: null,
-      elapsedMs: 0,
-      completedAlerted: false
+      elapsedMs: 0
     }
   };
 
@@ -3390,13 +3357,6 @@ let openModalStack = [];
   }
 
   // ---- Minuteur ----
-  function getPomoDurationMs(phase = state.timer.pomoPhase) {
-    const p = state.profile || defaultProfile('');
-    if (phase === 'short') return clampInt(p.pomodoro_short, 1, 30, 5) * 60 * 1000;
-    if (phase === 'long') return clampInt(p.pomodoro_long, 5, 60, 15) * 60 * 1000;
-    return clampInt(p.pomodoro_focus, 5, 120, 25) * 60 * 1000;
-  }
-
   function getTimerElapsedMs() {
     const base = state.timer.elapsedMs || 0;
     if (state.timer.running && state.timer.startedAt) {
@@ -3420,14 +3380,11 @@ let openModalStack = [];
     if (!state.user) return;
     const saved = safeJsonParse(lsGet(timerKey(state.user.id)), null);
     if (!saved) return;
-    state.timer.mode = saved.mode === 'pomodoro' ? 'pomodoro' : 'stopwatch';
-    state.timer.pomoPhase = ['focus', 'short', 'long'].includes(saved.pomoPhase) ? saved.pomoPhase : 'focus';
     state.timer.running = Boolean(saved.running);
     state.timer.startedAt = Number(saved.startedAt) || null;
     state.timer.elapsedMs = Math.max(0, Number(saved.elapsedMs) || 0);
     state.timer.firstStartedAt = Number(saved.firstStartedAt) || (state.timer.startedAt ? state.timer.startedAt - state.timer.elapsedMs : null);
     state.timer.lastStoppedAt = Number(saved.lastStoppedAt) || null;
-    state.timer.completedAlerted = Boolean(saved.completedAlerted);
 
     renderTimerMeta();
     if (saved.subjectId && $('timer-subject').querySelector(`option[value="${saved.subjectId}"]`)) {
@@ -3463,76 +3420,35 @@ let openModalStack = [];
     $('timer-no-subject-warn').classList.toggle('hidden', hasSubj);
     $('btn-timer-start').disabled = !hasSubj && !state.timer.running;
 
-    $('lbl-pomo-focus').textContent = String(clampInt(state.profile?.pomodoro_focus, 5, 120, 25));
-    $('lbl-pomo-short').textContent = String(clampInt(state.profile?.pomodoro_short, 1, 30, 5));
-    $('lbl-pomo-long').textContent = String(clampInt(state.profile?.pomodoro_long, 5, 60, 15));
-
-    $('mode-stopwatch').classList.toggle('active', state.timer.mode === 'stopwatch');
-    $('mode-pomodoro').classList.toggle('active', state.timer.mode === 'pomodoro');
-    $('pomo-phases').classList.toggle('hidden', state.timer.mode !== 'pomodoro');
-    document.querySelectorAll('[data-phase]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.phase === state.timer.pomoPhase);
-    });
-
     updateTimerDisplay();
   }
 
   function updateTimerDisplay() {
     const elapsed = getTimerElapsedMs();
-    const isPomo = state.timer.mode === 'pomodoro';
-    const target = getPomoDurationMs();
     const ring = $('timer-ring-progress');
     const wrap = $('timer-ring-wrap');
 
     wrap.classList.toggle('running', state.timer.running);
     $('nav-timer-dot-desktop').classList.toggle('hidden', !state.timer.running);
 
-    let displayMs = elapsed;
-    if (isPomo) {
-      const remaining = Math.max(0, target - elapsed);
-      displayMs = remaining;
-      const pct = Math.min(1, elapsed / Math.max(target, 1));
-      ring.classList.remove('stopwatch-spin');
-      ring.setAttribute('stroke-dasharray', String(RING_CIRCUMFERENCE));
-      ring.setAttribute('stroke-dashoffset', String(RING_CIRCUMFERENCE * pct));
+    ring.classList.toggle('stopwatch-spin', state.timer.running);
+    ring.setAttribute('stroke-dasharray', state.timer.running ? '160 530' : String(RING_CIRCUMFERENCE));
+    ring.setAttribute('stroke-dashoffset', '0');
 
-      if (remaining === 0 && state.timer.running) {
-        state.timer.running = false;
-        state.timer.startedAt = null;
-        state.timer.elapsedMs = target;
-        if (!state.timer.completedAlerted) {
-          state.timer.completedAlerted = true;
-          playChime();
-          const msg = state.timer.pomoPhase === 'focus'
-            ? 'Pomodoro terminé ! Enregistre ta session.'
-            : 'Pause terminée ! Prêt pour un nouveau focus ?';
-          showToast(msg, 'success', { duration: 8000 });
-        }
-        persistTimerState();
-        syncTimerLoop();
-      }
-    } else {
-      ring.classList.toggle('stopwatch-spin', state.timer.running);
-      ring.setAttribute('stroke-dasharray', state.timer.running ? '160 530' : String(RING_CIRCUMFERENCE));
-      ring.setAttribute('stroke-dashoffset', '0');
-    }
-
-    const formatted = formatClockMs(displayMs);
+    const formatted = formatClockMs(elapsed);
     $('timer-digits').textContent = formatted;
 
     // État des boutons
     const hasElapsed = elapsed >= 1000;
     let statusLbl = 'Prêt';
-    if (isPomo && displayMs === 0 && hasElapsed) statusLbl = 'Terminé';
-    else if (state.timer.running) statusLbl = isPomo ? (state.timer.pomoPhase === 'focus' ? 'Focus en cours' : 'Pause') : 'En cours';
+    if (state.timer.running) statusLbl = 'En cours';
     else if (hasElapsed) statusLbl = 'En pause';
     $('timer-status-label').textContent = statusLbl;
 
-    $('btn-timer-start').classList.toggle('hidden', state.timer.running || (isPomo && displayMs === 0 && hasElapsed));
+    $('btn-timer-start').classList.toggle('hidden', state.timer.running);
     $('btn-timer-start').textContent = hasElapsed && !state.timer.running ? '▶ Reprendre' : '▶ Démarrer';
     $('btn-timer-pause').classList.toggle('hidden', !state.timer.running);
-    const showFinish = hasElapsed && (!isPomo || state.timer.pomoPhase === 'focus');
-    $('btn-timer-finish').classList.toggle('hidden', !showFinish);
+    $('btn-timer-finish').classList.toggle('hidden', !hasElapsed);
     $('btn-timer-reset').classList.toggle('hidden', !hasElapsed && !state.timer.running);
 
     // Titre de l'onglet
@@ -3554,29 +3470,6 @@ let openModalStack = [];
     }
   }
 
-  function playChime() {
-    try {
-      const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextCtor) return;
-      if (!audioCtx) audioCtx = new AudioContextCtor();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      const notes = [523.25, 659.25, 783.99];
-      notes.forEach((freq, idx) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0.001, audioCtx.currentTime + idx * 0.18);
-        gain.gain.exponentialRampToValueAtTime(0.18, audioCtx.currentTime + idx * 0.18 + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + idx * 0.18 + 0.55);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(audioCtx.currentTime + idx * 0.18);
-        osc.stop(audioCtx.currentTime + idx * 0.18 + 0.58);
-      });
-    } catch (_e) { /* audio bloqué */ }
-  }
-
   async function finishAndSaveTimer() {
     const elapsedMs = getTimerElapsedMs();
     const minutes = Math.round(elapsedMs / 60000);
@@ -3596,7 +3489,6 @@ let openModalStack = [];
     }
 
     const durationMinutes = Math.max(1, minutes || 1);
-    const isPomo = state.timer.mode === 'pomodoro';
     const now = new Date();
     const formatHHMM = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     const endDate = state.timer.running ? now : (state.timer.lastStoppedAt ? new Date(state.timer.lastStoppedAt) : now);
@@ -3614,7 +3506,7 @@ let openModalStack = [];
       duration_minutes: durationMinutes,
       work_type: WORK_TYPES.includes($('timer-work-type').value) ? $('timer-work-type').value : 'Cours',
       chapter: $('timer-chapter').value.trim(),
-      source: isPomo ? 'pomodoro' : 'chrono',
+      source: 'chrono',
       start_time: startTime,
       end_time: endTime,
       notes: $('timer-notes').value.trim(),
@@ -3641,7 +3533,6 @@ let openModalStack = [];
     state.timer.firstStartedAt = null;
     state.timer.lastStoppedAt = null;
     state.timer.elapsedMs = 0;
-    state.timer.completedAlerted = false;
     syncTimerLoop();
     updateTimerDisplay();
     persistTimerState();
@@ -4635,9 +4526,6 @@ let openModalStack = [];
   function openProfileModal() {
     const p = state.profile;
     $('prof-name').value = p.display_name || '';
-    $('prof-pomo-focus').value = String(clampInt(p.pomodoro_focus, 5, 120, 25));
-    $('prof-pomo-short').value = String(clampInt(p.pomodoro_short, 1, 30, 5));
-    $('prof-pomo-long').value = String(clampInt(p.pomodoro_long, 5, 60, 15));
     $('prof-email').textContent = state.user?.email || '';
     $('prof-new-pin').value = '';
     state.profileAvatarPick = p.avatar || '🎓';
@@ -4932,7 +4820,7 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.4';
+  const APP_VERSION = '5.5';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
@@ -5187,36 +5075,6 @@ let openModalStack = [];
     });
 
     // Minuteur
-    $('mode-stopwatch').addEventListener('click', () => {
-      if (state.timer.running || getTimerElapsedMs() >= 1000) {
-        showToast('Réinitialise ou enregistre d\'abord la session en cours.', 'warning');
-        return;
-      }
-      state.timer.mode = 'stopwatch';
-      persistTimerState();
-      renderTimerMeta();
-    });
-    $('mode-pomodoro').addEventListener('click', () => {
-      if (state.timer.running || getTimerElapsedMs() >= 1000) {
-        showToast('Réinitialise ou enregistre d\'abord la session en cours.', 'warning');
-        return;
-      }
-      state.timer.mode = 'pomodoro';
-      persistTimerState();
-      renderTimerMeta();
-    });
-    document.querySelectorAll('[data-phase]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (state.timer.running || getTimerElapsedMs() >= 1000) {
-          showToast('Termine ou réinitialise avant de changer de phase.', 'warning');
-          return;
-        }
-        state.timer.pomoPhase = btn.dataset.phase;
-        persistTimerState();
-        renderTimerMeta();
-      });
-    });
-
     $('btn-timer-start').addEventListener('click', () => {
       if (!$('timer-subject').value) {
         showToast('Crée ou choisis d\'abord une matière.', 'warning');
@@ -5227,7 +5085,6 @@ let openModalStack = [];
       state.timer.running = true;
       state.timer.startedAt = nowMs;
       state.timer.lastStoppedAt = null;
-      state.timer.completedAlerted = false;
       persistTimerState();
       syncTimerLoop();
       updateTimerDisplay();
@@ -5394,9 +5251,6 @@ let openModalStack = [];
       state.profile.display_name = $('prof-name').value.trim() || 'Étudiant';
       state.profile.avatar = state.profileAvatarPick;
       state.profile.accent_color = state.profileAccentPick;
-      state.profile.pomodoro_focus = clampInt($('prof-pomo-focus').value, 5, 120, 25);
-      state.profile.pomodoro_short = clampInt($('prof-pomo-short').value, 1, 30, 5);
-      state.profile.pomodoro_long = clampInt($('prof-pomo-long').value, 5, 60, 15);
       saveLocalCache();
       enqueueOp('profiles', 'upsert', state.profile.id, state.profile);
       applyThemeAndAccent();
