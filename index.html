@@ -1410,6 +1410,73 @@
       .timer-ring-wrap { width: 214px; height: 214px; }
       .timer-digits { font-size: 2.75rem; }
     }
+
+    /* ---------- Semestres & Périodes ---------- */
+    .scope-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .semester-group {
+      margin-bottom: 26px;
+    }
+    .semester-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 2px 8px;
+      margin-bottom: 14px;
+      border-bottom: 1.5px solid var(--border);
+    }
+    .semester-title {
+      font-size: 1.04rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .period-group {
+      margin: 0 0 18px 8px;
+      padding-left: 12px;
+      border-left: 3px solid var(--accent-border);
+    }
+    .period-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .period-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .badge-sem {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-border);
+    }
+    .badge-period {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: rgba(5, 150, 105, 0.28);
+    }
+    .segmented-wrap {
+      flex-wrap: wrap;
+    }
+    @media (min-width: 981px) {
+      #tab-history .filters-bar {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 768px) {
+      .period-group {
+        margin-left: 0;
+        padding-left: 10px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1661,6 +1728,8 @@
           </div>
         </div>
 
+        <div id="dash-scope-bar" class="scope-bar"></div>
+
         <div class="kpi-grid">
           <div class="kpi-card">
             <div class="kpi-label">Aujourd'hui</div>
@@ -1693,9 +1762,11 @@
           <div class="card">
             <div class="card-header">
               <h2 class="card-title">Répartition</h2>
-              <div class="segmented" role="group" aria-label="Groupement">
+              <div class="segmented segmented-wrap" role="group" aria-label="Groupement">
                 <button type="button" class="active" data-chart-group="subject">Matière</button>
                 <button type="button" data-chart-group="pole">Pôle</button>
+                <button type="button" data-chart-group="semester">Semestre</button>
+                <button type="button" data-chart-group="period" class="hidden">Période</button>
               </div>
             </div>
             <div id="doughnut-wrap">
@@ -1734,11 +1805,12 @@
         <div class="section-head">
           <div>
             <h1 class="section-title">Matières & Objectifs</h1>
-            <p class="small muted" style="margin:2px 0 0;">Organise tes matières par pôle. La mise à la corbeille conserve tout pour restauration facile.</p>
+            <p class="small muted" style="margin:2px 0 0;">Organise tes matières par semestre et par pôle. La mise à la corbeille conserve tout pour restauration facile.</p>
           </div>
           <button type="button" class="btn btn-primary" id="btn-add-subject">+ Nouvelle matière</button>
         </div>
 
+        <div id="subjects-scope-bar" class="scope-bar"></div>
         <div id="subjects-container"></div>
 
         <div class="trash-panel" id="trash-panel">
@@ -1775,6 +1847,9 @@
               <option value="today">Aujourd'hui</option>
               <option value="week">Cette semaine</option>
               <option value="month">Ce mois</option>
+            </select>
+            <select id="filter-semester" class="select" aria-label="Filtrer par semestre ou période">
+              <option value="all">Tous semestres</option>
             </select>
             <select id="filter-subject" class="select" aria-label="Filtrer par matière">
               <option value="all">Toutes les matières</option>
@@ -1953,6 +2028,21 @@
           </div>
           <div class="form-grid">
             <div class="field">
+              <label for="subj-semester">Semestre</label>
+              <select id="subj-semester" class="select">
+                <option value="">Non défini</option>
+                <option value="1">Semestre 1</option>
+                <option value="2">Semestre 2</option>
+              </select>
+            </div>
+            <div class="field hidden" id="subj-period-field">
+              <label for="subj-period">Période (optionnel)</label>
+              <select id="subj-period" class="select"></select>
+            </div>
+          </div>
+          <div id="subj-period-hint" class="xs muted hidden" style="margin-top:-6px;"></div>
+          <div class="form-grid">
+            <div class="field">
               <label for="subj-goal-h">Objectif hebdo (heures)</label>
               <input id="subj-goal-h" class="input tabular" type="number" min="0" max="60" value="3">
             </div>
@@ -2082,6 +2172,16 @@
             <div class="swatch-grid" id="prof-accent-grid"></div>
           </div>
         </div>
+
+        <div class="divider"></div>
+        <div class="profile-section-title">Organisation de l'année</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="prof-use-periods">
+          <span>
+            <strong>Découper les semestres en périodes (P1 à P4)</strong><br>
+            <span class="xs muted">P1 et P2 appartiennent au Semestre 1 · P3 et P4 au Semestre 2. Laisse décoché pour un profil sans périodes (S1 / S2 uniquement).</span>
+          </span>
+        </label>
 
         <div style="display:flex; justify-content:flex-end;">
           <button type="button" class="btn btn-primary btn-sm" id="btn-save-profile">Enregistrer les préférences</button>
@@ -2244,7 +2344,11 @@
     lastSyncedAt: null,
     activeTab: 'timer',
     dashPeriod: 'week',
-    chartGroup: 'subject',
+    chartGroup: 'subject', // 'subject' | 'pole' | 'semester' | 'period'
+    dashSemester: 'all', // 'all' | '1' | '2' | 'none'
+    dashPeriodFilter: 'all', // 'all' | '1' | '2' | '3' | '4' | 'none'
+    subjSemester: 'all', // 'all' | '1' | '2' | 'none'
+    subjPeriodFilter: 'all', // 'all' | '1' | '2' | '3' | '4' | 'none'
     trashOpen: false,
     needsFullPull: false, // true = prochaine synchro obligatoirement complète (réconciliation après opération ignorée)
     editingSubjectId: null,
@@ -2624,6 +2728,7 @@ let openModalStack = [];
       pomodoro_short: 5,
       pomodoro_long: 15,
       delete_pin: null,
+      use_periods: false,
       initialized: false,
       updated_at: new Date().toISOString()
     };
@@ -2808,12 +2913,14 @@ let openModalStack = [];
       pomodoro_short: clampInt(p.pomodoro_short, 1, 30, 5),
       pomodoro_long: clampInt(p.pomodoro_long, 5, 60, 15),
       delete_pin: p.delete_pin ? String(p.delete_pin) : null,
+      use_periods: Boolean(p.use_periods),
       initialized: Boolean(p.initialized),
       updated_at: new Date().toISOString()
     };
   }
 
   function sanitizeSubjectRow(s) {
+    const { semester, period } = normalizeSemesterPeriod(s.semester, s.period);
     return {
       id: s.id,
       user_id: s.user_id,
@@ -2821,6 +2928,8 @@ let openModalStack = [];
       pole: String(s.pole || 'Général').slice(0, 60),
       color: safeColor(s.color, '#4F46E5'),
       weekly_goal_minutes: clampInt(s.weekly_goal_minutes, 0, 3600, 180),
+      semester,
+      period,
       archived_at: s.archived_at || null,
       updated_at: new Date().toISOString()
     };
@@ -3110,7 +3219,7 @@ let openModalStack = [];
       let hasChanges = !useDelta;
       if (useDelta) {
         const prevP = state.profile;
-        if (!prevP || prevP.updated_at !== mergedProfile.updated_at || prevP.theme !== mergedProfile.theme || prevP.display_name !== mergedProfile.display_name) {
+        if (!prevP || prevP.updated_at !== mergedProfile.updated_at || prevP.theme !== mergedProfile.theme || prevP.display_name !== mergedProfile.display_name || Boolean(prevP.use_periods) !== Boolean(mergedProfile.use_periods)) {
           hasChanges = true;
         }
         if (!hasChanges) {
@@ -3250,13 +3359,162 @@ let openModalStack = [];
   }
 
   /* =====================================================================
-   * 7. HELPERS MÉTIER (MATIÈRES ACTIVES, ARCHIVÉES, SÉRIES, SUGGESTIONS)
+   * 7. HELPERS MÉTIER (SEMESTRES, PÉRIODES, MATIÈRES, SÉRIES, SUGGESTIONS)
    * ===================================================================== */
+  function normalizeSemester(val) {
+    const s = String(val ?? '').trim();
+    if (s === '1' || /^s1$/i.test(s)) return 1;
+    if (s === '2' || /^s2$/i.test(s)) return 2;
+    return null;
+  }
+
+  function normalizePeriod(val) {
+    const m = /^p?([1-4])$/i.exec(String(val ?? '').trim());
+    return m ? Number(m[1]) : null;
+  }
+
+  function periodToSemester(period) {
+    const p = normalizePeriod(period);
+    if (p === 1 || p === 2) return 1;
+    if (p === 3 || p === 4) return 2;
+    return null;
+  }
+
+  // Règle métier : P1/P2 -> S1, P3/P4 -> S2
+  function normalizeSemesterPeriod(semesterVal, periodVal) {
+    const period = normalizePeriod(periodVal);
+    if (period !== null) return { semester: periodToSemester(period), period };
+    return { semester: normalizeSemester(semesterVal), period: null };
+  }
+
+  function profileUsesPeriods() {
+    return Boolean(state.profile?.use_periods);
+  }
+
+  function getSubjectSemester(s) {
+    const p = normalizePeriod(s?.period);
+    if (p !== null) return periodToSemester(p);
+    return normalizeSemester(s?.semester);
+  }
+
+  function getSubjectPeriod(s) {
+    return profileUsesPeriods() ? normalizePeriod(s?.period) : null;
+  }
+
+  function getAllowedPeriodsForSemester(semVal) {
+    if (semVal === '1' || semVal === 1) return [1, 2];
+    if (semVal === '2' || semVal === 2) return [3, 4];
+    return [1, 2, 3, 4];
+  }
+
+  function renderTermBadges(s) {
+    const sem = getSubjectSemester(s);
+    const per = getSubjectPeriod(s);
+    let html = '';
+    if (sem !== null) html += `<span class="badge badge-sem">S${sem}</span>`;
+    if (per !== null) html += `<span class="badge badge-period">P${per}</span>`;
+    return html;
+  }
+
+  function subjectMatchesScope(s, semFilter, perFilter) {
+    const sem = getSubjectSemester(s);
+    const per = getSubjectPeriod(s);
+    if (semFilter === 'none') {
+      if (sem !== null) return false;
+    } else if (semFilter === '1' || semFilter === '2') {
+      if (sem !== Number(semFilter)) return false;
+    }
+    if (profileUsesPeriods() && perFilter && perFilter !== 'all') {
+      if (perFilter === 'none') return per === null;
+      return per === Number(perFilter);
+    }
+    return true;
+  }
+
+  function sortSubjectsByTerm(list) {
+    return list.slice().sort((a, b) => {
+      const semA = getSubjectSemester(a) ?? 99;
+      const semB = getSubjectSemester(b) ?? 99;
+      if (semA !== semB) return semA - semB;
+      const perA = getSubjectPeriod(a) ?? 99;
+      const perB = getSubjectPeriod(b) ?? 99;
+      if (perA !== perB) return perA - perB;
+      return a.pole.localeCompare(b.pole, 'fr') || a.name.localeCompare(b.name, 'fr');
+    });
+  }
+
+  function buildSubjectOptionsHtml(subjects) {
+    if (!subjects || subjects.length === 0) return '<option value="">— Aucune matière —</option>';
+    const sorted = sortSubjectsByTerm(subjects);
+    if (!sorted.some((s) => getSubjectSemester(s) !== null)) {
+      return sorted.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.pole)})</option>`).join('');
+    }
+    const groups = new Map();
+    for (const s of sorted) {
+      const sem = getSubjectSemester(s);
+      const per = getSubjectPeriod(s);
+      let label = 'Non classées';
+      if (sem !== null && per !== null) label = `Semestre ${sem} · P${per}`;
+      else if (sem !== null) label = `Semestre ${sem}`;
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(s);
+    }
+    return Array.from(groups.entries()).map(([label, items]) => {
+      const opts = items.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.pole)})</option>`).join('');
+      return `<optgroup label="${escapeHtml(label)}">${opts}</optgroup>`;
+    }).join('');
+  }
+
+  function renderScopeBar(containerId, semValue, perValue, semAttr, perAttr, allSubjects) {
+    const wrap = $(containerId);
+    if (!wrap) return;
+    const hasUnclassified = allSubjects.some((s) => getSubjectSemester(s) === null);
+    const useP = profileUsesPeriods();
+
+    const semButtons = [
+      { val: 'all', label: 'Tout' },
+      { val: '1', label: 'Semestre 1' },
+      { val: '2', label: 'Semestre 2' }
+    ];
+    if (hasUnclassified || semValue === 'none') {
+      semButtons.push({ val: 'none', label: 'Non classées' });
+    }
+
+    const semHtml = '<div class="segmented segmented-wrap" role="group" aria-label="Filtrer par semestre">'
+      + semButtons.map((b) => `<button type="button" class="${semValue === b.val ? 'active' : ''}" data-${semAttr}="${b.val}">${b.label}</button>`).join('')
+      + '</div>';
+
+    let perHtml = '';
+    if (useP && semValue !== 'none') {
+      const allowed = getAllowedPeriodsForSemester(semValue);
+      const rel = allSubjects.filter((s) => semValue === 'all' || getSubjectSemester(s) === Number(semValue));
+      const hasNoPeriod = rel.some((s) => getSubjectPeriod(s) === null);
+      const perButtons = [{ val: 'all', label: semValue === 'all' ? 'Toutes périodes' : `Tout S${semValue}` }]
+        .concat(allowed.map((p) => ({ val: String(p), label: `P${p}` })));
+      if (hasNoPeriod || perValue === 'none') {
+        perButtons.push({ val: 'none', label: 'Sans période' });
+      }
+      perHtml = '<div class="chips" role="group" aria-label="Filtrer par période">'
+        + perButtons.map((b) => `<button type="button" class="chip ${perValue === b.val ? 'active' : ''}" data-${perAttr}="${b.val}">${b.label}</button>`).join('')
+        + '</div>';
+    }
+
+    wrap.innerHTML = semHtml + perHtml;
+  }
+
   function getActiveSubjects() {
     return state.subjects
       .filter((s) => !s.archived_at)
       .slice()
-      .sort((a, b) => a.pole.localeCompare(b.pole, 'fr') || a.name.localeCompare(b.name, 'fr'));
+      .sort((a, b) => {
+        const semA = getSubjectSemester(a) ?? 99;
+        const semB = getSubjectSemester(b) ?? 99;
+        if (semA !== semB) return semA - semB;
+        const perA = getSubjectPeriod(a) ?? 99;
+        const perB = getSubjectPeriod(b) ?? 99;
+        if (perA !== perB) return perA - perB;
+        return a.pole.localeCompare(b.pole, 'fr') || a.name.localeCompare(b.name, 'fr');
+      });
   }
 
   function getArchivedSubjects() {
@@ -3290,8 +3548,8 @@ let openModalStack = [];
     return map;
   }
 
-  function computeStreakDays() {
-    const activeDates = new Set(getActiveSessions().map((s) => s.session_date));
+  function computeStreakDays(sessionsList = getActiveSessions()) {
+    const activeDates = new Set(sessionsList.map((s) => s.session_date));
     if (activeDates.size === 0) return 0;
     const todayKey = toLocalDateKey();
     const yesterdayKey = offsetDateKey(-1);
@@ -3599,7 +3857,7 @@ let openModalStack = [];
     if (active.length === 0) {
       sel.innerHTML = '<option value="">— Aucune matière —</option>';
     } else {
-      sel.innerHTML = active.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.pole)})</option>`).join('');
+      sel.innerHTML = buildSubjectOptionsHtml(active);
       const preferred = state.timer.subjectId || prev;
       if (preferred && active.some((s) => s.id === preferred)) sel.value = preferred;
     }
@@ -3789,10 +4047,45 @@ let openModalStack = [];
     return sessions;
   }
 
+  function getChartGroupMeta(subj) {
+    if (state.chartGroup === 'pole') {
+      return { key: `pole:${subj.pole}`, label: subj.pole, color: getPoleColor(subj.pole, state.subjects) };
+    }
+    if (state.chartGroup === 'semester') {
+      const sem = getSubjectSemester(subj);
+      if (sem === 1) return { key: 'sem:1', label: 'Semestre 1', color: '#4F46E5' };
+      if (sem === 2) return { key: 'sem:2', label: 'Semestre 2', color: '#059669' };
+      return { key: 'sem:none', label: 'Non classé', color: '#64748B' };
+    }
+    if (state.chartGroup === 'period' && profileUsesPeriods()) {
+      const per = getSubjectPeriod(subj);
+      if (per === 1) return { key: 'per:1', label: 'S1 · P1', color: '#4F46E5' };
+      if (per === 2) return { key: 'per:2', label: 'S1 · P2', color: '#7C3AED' };
+      if (per === 3) return { key: 'per:3', label: 'S2 · P3', color: '#059669' };
+      if (per === 4) return { key: 'per:4', label: 'S2 · P4', color: '#0284C7' };
+      return { key: 'per:none', label: 'Sans période', color: '#64748B' };
+    }
+    return { key: `subj:${subj.id}`, label: subj.name, color: safeColor(subj.color) };
+  }
+
   function renderDashboard() {
-    const activeSubjects = getActiveSubjects();
+    const allActiveSubjects = getActiveSubjects();
     const subjMap = getSubjectMap();
-    const activeSessions = getActiveSessions();
+    const allActiveSessions = getActiveSessions();
+
+    if (!profileUsesPeriods()) {
+      state.dashPeriodFilter = 'all';
+      state.subjPeriodFilter = 'all';
+      if (state.chartGroup === 'period') state.chartGroup = 'subject';
+    }
+    const perGroupBtn = document.querySelector('[data-chart-group="period"]');
+    if (perGroupBtn) perGroupBtn.classList.toggle('hidden', !profileUsesPeriods());
+
+    renderScopeBar('dash-scope-bar', state.dashSemester, state.dashPeriodFilter, 'dash-sem', 'dash-term-period', allActiveSubjects);
+
+    const activeSubjects = allActiveSubjects.filter((s) => subjectMatchesScope(s, state.dashSemester, state.dashPeriodFilter));
+    const scopedIds = new Set(activeSubjects.map((s) => s.id));
+    const activeSessions = allActiveSessions.filter((s) => scopedIds.has(s.subject_id));
 
     const todayKey = toLocalDateKey();
     const todaySessions = activeSessions.filter((s) => s.session_date === todayKey);
@@ -3805,7 +4098,6 @@ let openModalStack = [];
     const periodSessions = filterSessionsByPeriod(activeSessions, state.dashPeriod);
     const periodMin = periodSessions.reduce((a, s) => a + s.duration_minutes, 0);
 
-    // Matière principale de la période
     const bySubj = new Map();
     for (const s of periodSessions) bySubj.set(s.subject_id, (bySubj.get(s.subject_id) || 0) + s.duration_minutes);
     let topSubj = null;
@@ -3814,7 +4106,7 @@ let openModalStack = [];
       if (m > topMin) { topMin = m; topSubj = subjMap.get(sid); }
     }
 
-    const streak = computeStreakDays();
+    const streak = computeStreakDays(activeSessions);
 
     $('kpi-today').textContent = formatDuration(todayMin);
     $('kpi-today-sub').textContent = `${todaySessions.length} ${todaySessions.length <= 1 ? 'session' : 'sessions'}`;
@@ -3829,7 +4121,6 @@ let openModalStack = [];
     $('kpi-streak').textContent = `${streak} j`;
     $('kpi-streak-sub').textContent = streak >= 2 ? 'Belle régularité !' : (streak === 1 ? 'C\'est lancé' : 'Prêt à démarrer');
 
-    // Sync pills actifs
     document.querySelectorAll('[data-dash-period]').forEach((b) => b.classList.toggle('active', b.dataset.dashPeriod === state.dashPeriod));
     document.querySelectorAll('[data-chart-group]').forEach((b) => b.classList.toggle('active', b.dataset.chartGroup === state.chartGroup));
 
@@ -3852,12 +4143,10 @@ let openModalStack = [];
     for (const s of periodSessions) {
       const subj = subjMap.get(s.subject_id);
       if (!subj) continue;
-      const key = state.chartGroup === 'pole' ? subj.pole : subj.id;
-      const label = state.chartGroup === 'pole' ? subj.pole : subj.name;
-      const color = state.chartGroup === 'pole' ? getPoleColor(subj.pole, state.subjects) : safeColor(subj.color);
-      const cur = aggMap.get(key) || { label, color, minutes: 0 };
+      const meta = getChartGroupMeta(subj);
+      const cur = aggMap.get(meta.key) || { label: meta.label, color: meta.color, minutes: 0 };
       cur.minutes += Number(s.duration_minutes) || 0;
-      aggMap.set(key, cur);
+      aggMap.set(meta.key, cur);
     }
     const items = Array.from(aggMap.values()).sort((a, b) => b.minutes - a.minutes);
     const total = items.reduce((a, b) => a + b.minutes, 0);
@@ -3895,16 +4184,16 @@ let openModalStack = [];
       if (!dayKeySet.has(s.session_date)) continue;
       const subj = subjMap.get(s.subject_id);
       if (!subj) continue;
-      const k = state.chartGroup === 'pole' ? subj.pole : subj.id;
-      if (!seriesKeys.has(k)) {
-        seriesKeys.set(k, {
-          label: state.chartGroup === 'pole' ? subj.pole : subj.name,
-          color: state.chartGroup === 'pole' ? getPoleColor(subj.pole, state.subjects) : safeColor(subj.color),
+      const meta = getChartGroupMeta(subj);
+      if (!seriesKeys.has(meta.key)) {
+        seriesKeys.set(meta.key, {
+          label: meta.label,
+          color: meta.color,
           data: days.map(() => 0)
         });
       }
       const dIdx = days.findIndex((d) => d.key === s.session_date);
-      if (dIdx >= 0) seriesKeys.get(k).data[dIdx] += Number(s.duration_minutes) || 0;
+      if (dIdx >= 0) seriesKeys.get(meta.key).data[dIdx] += Number(s.duration_minutes) || 0;
     }
     const datasets = Array.from(seriesKeys.values());
 
@@ -4047,10 +4336,65 @@ let openModalStack = [];
   }
 
   // ---- Matières & Corbeille ----
+  function renderSubjectCardsByPole(subjects, weekMap) {
+    const poles = new Map();
+    for (const s of subjects) {
+      if (!poles.has(s.pole)) poles.set(s.pole, []);
+      poles.get(s.pole).push(s);
+    }
+    return Array.from(poles.entries()).map(([pole, list]) => {
+      const poleWeekTotal = list.reduce((acc, s) => acc + (weekMap.get(s.id) || 0), 0);
+      const cards = list.map((s) => {
+        const allSess = getSessionsForSubject(s.id);
+        const allMin = allSess.reduce((a, x) => a + x.duration_minutes, 0);
+        const doneW = weekMap.get(s.id) || 0;
+        const goalW = Number(s.weekly_goal_minutes) || 0;
+        const pct = goalW > 0 ? Math.min(100, Math.round((doneW / goalW) * 100)) : 0;
+        const color = safeColor(s.color);
+        return `<div class="subject-card" style="--subj-color:${color}">
+          <div class="subject-top">
+            <div>
+              <h3 class="subject-name">${escapeHtml(s.name)}</h3>
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:4px;">
+                ${renderTermBadges(s)}
+                <span class="xs muted">${allSess.length} ${allSess.length <= 1 ? 'session' : 'sessions'} · Total ${formatDuration(allMin)}</span>
+              </div>
+            </div>
+            <span class="color-dot" style="width:13px;height:13px;background:${color}"></span>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:0.82rem; margin-bottom:5px;">
+              <span class="muted">Cette semaine</span>
+              <span class="fw-700 tabular">${formatDuration(doneW)}${goalW > 0 ? ` / ${formatDuration(goalW)}` : ''}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%; background:${color}"></div></div>
+          </div>
+          <div class="subject-actions">
+            <button type="button" class="btn btn-sm" style="flex:1;" data-action="edit-subject" data-id="${escapeHtml(s.id)}">✏️ Modifier</button>
+            <button type="button" class="btn btn-danger-soft btn-sm" data-action="archive-subject" data-id="${escapeHtml(s.id)}" title="Mettre à la corbeille">🗑️</button>
+          </div>
+        </div>`;
+      }).join('');
+
+      return `<div class="pole-group">
+        <div class="pole-header">
+          <span class="pole-title">${escapeHtml(pole)}</span>
+          <span class="xs muted fw-600 tabular">${formatDuration(poleWeekTotal)} cette semaine</span>
+        </div>
+        <div class="subjects-grid">${cards}</div>
+      </div>`;
+    }).join('');
+  }
+
   function renderSubjects() {
     const active = getActiveSubjects();
     const weekMap = getWeeklyMinutesBySubject();
     const container = $('subjects-container');
+
+    if (!profileUsesPeriods()) state.subjPeriodFilter = 'all';
+    renderScopeBar('subjects-scope-bar', state.subjSemester, state.subjPeriodFilter, 'subj-sem', 'subj-term-period', active);
+
+    const filtered = active.filter((s) => subjectMatchesScope(s, state.subjSemester, state.subjPeriodFilter));
 
     if (active.length === 0) {
       container.innerHTML = `<div class="card empty-state">
@@ -4059,50 +4403,54 @@ let openModalStack = [];
         <p class="small" style="margin:0;">Crée ta première matière pour commencer à suivre ton temps.</p>
         <button type="button" class="btn btn-primary" data-action="new-subject">+ Nouvelle matière</button>
       </div>`;
+    } else if (filtered.length === 0) {
+      container.innerHTML = `<div class="card empty-state">
+        <div class="empty-icon">🗂️</div>
+        <div class="fw-700" style="color:var(--text);">Aucune matière dans ce filtre</div>
+        <p class="small" style="margin:0;">Ajoute une matière ici ou affiche tout ton programme.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
+          <button type="button" class="btn" data-action="reset-subj-filter">Afficher tout</button>
+          <button type="button" class="btn btn-primary" data-action="new-subject">+ Nouvelle matière</button>
+        </div>
+      </div>`;
     } else {
-      const poles = new Map();
-      for (const s of active) {
-        if (!poles.has(s.pole)) poles.set(s.pole, []);
-        poles.get(s.pole).push(s);
-      }
+      const semBuckets = [
+        { key: 1, title: 'Semestre 1', periods: [1, 2, null] },
+        { key: 2, title: 'Semestre 2', periods: [3, 4, null] },
+        { key: null, title: 'Non classées', periods: [] }
+      ];
+      const useP = profileUsesPeriods();
 
-      container.innerHTML = Array.from(poles.entries()).map(([pole, list]) => {
-        const poleWeekTotal = list.reduce((acc, s) => acc + (weekMap.get(s.id) || 0), 0);
-        const cards = list.map((s) => {
-          const allSess = getSessionsForSubject(s.id);
-          const allMin = allSess.reduce((a, x) => a + x.duration_minutes, 0);
-          const doneW = weekMap.get(s.id) || 0;
-          const goalW = Number(s.weekly_goal_minutes) || 0;
-          const pct = goalW > 0 ? Math.min(100, Math.round((doneW / goalW) * 100)) : 0;
-          const color = safeColor(s.color);
-          return `<div class="subject-card" style="--subj-color:${color}">
-            <div class="subject-top">
-              <div>
-                <h3 class="subject-name">${escapeHtml(s.name)}</h3>
-                <div class="xs muted" style="margin-top:2px;">${allSess.length} ${allSess.length <= 1 ? 'session' : 'sessions'} · Total ${formatDuration(allMin)}</div>
-              </div>
-              <span class="color-dot" style="width:13px;height:13px;background:${color}"></span>
-            </div>
-            <div>
-              <div style="display:flex; justify-content:space-between; font-size:0.82rem; margin-bottom:5px;">
-                <span class="muted">Cette semaine</span>
-                <span class="fw-700 tabular">${formatDuration(doneW)}${goalW > 0 ? ` / ${formatDuration(goalW)}` : ''}</span>
-              </div>
-              <div class="progress-track"><div class="progress-fill" style="width:${pct}%; background:${color}"></div></div>
-            </div>
-            <div class="subject-actions">
-              <button type="button" class="btn btn-sm" style="flex:1;" data-action="edit-subject" data-id="${escapeHtml(s.id)}">✏️ Modifier</button>
-              <button type="button" class="btn btn-danger-soft btn-sm" data-action="archive-subject" data-id="${escapeHtml(s.id)}" title="Mettre à la corbeille">🗑️</button>
-            </div>
-          </div>`;
-        }).join('');
+      container.innerHTML = semBuckets.map((bucket) => {
+        const inSem = filtered.filter((s) => getSubjectSemester(s) === bucket.key);
+        if (inSem.length === 0) return '';
+        const semWeekTotal = inSem.reduce((acc, s) => acc + (weekMap.get(s.id) || 0), 0);
 
-        return `<div class="pole-group">
-          <div class="pole-header">
-            <span class="pole-title">${escapeHtml(pole)}</span>
-            <span class="xs muted fw-600 tabular">${formatDuration(poleWeekTotal)} cette semaine</span>
+        let bodyHtml = '';
+        if (useP && bucket.key !== null) {
+          bodyHtml = bucket.periods.map((pKey) => {
+            const inPer = inSem.filter((s) => getSubjectPeriod(s) === pKey);
+            if (inPer.length === 0) return '';
+            const perWeekTotal = inPer.reduce((acc, s) => acc + (weekMap.get(s.id) || 0), 0);
+            const pTitle = pKey === null ? 'Sans période définie' : `Période ${pKey} (P${pKey})`;
+            return `<div class="period-group">
+              <div class="period-header">
+                <span class="period-title">${pTitle}</span>
+                <span class="xs muted fw-600 tabular">${formatDuration(perWeekTotal)} cette semaine</span>
+              </div>
+              ${renderSubjectCardsByPole(inPer, weekMap)}
+            </div>`;
+          }).join('');
+        } else {
+          bodyHtml = renderSubjectCardsByPole(inSem, weekMap);
+        }
+
+        return `<div class="semester-group">
+          <div class="semester-header">
+            <span class="semester-title">${bucket.title}</span>
+            <span class="xs muted fw-600 tabular">${inSem.length} matière${inSem.length > 1 ? 's' : ''} · ${formatDuration(semWeekTotal)} cette semaine</span>
           </div>
-          <div class="subjects-grid">${cards}</div>
+          ${bodyHtml}
         </div>`;
       }).join('');
     }
@@ -4128,7 +4476,11 @@ let openModalStack = [];
           <div style="display:flex; align-items:center; gap:10px; min-width:0;">
             <span class="color-dot" style="background:${color}"></span>
             <div>
-              <div class="fw-700">${escapeHtml(s.name)} <span class="xs muted fw-600">(${escapeHtml(s.pole)})</span></div>
+              <div class="fw-700" style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                <span>${escapeHtml(s.name)}</span>
+                ${renderTermBadges(s)}
+                <span class="xs muted fw-600">(${escapeHtml(s.pole)})</span>
+              </div>
               <div class="xs muted">${sess.length} ${sess.length <= 1 ? 'session' : 'sessions'} · ${formatDuration(totalMin)} conservés · archivée il y a ${daysAgo} j</div>
             </div>
           </div>
@@ -4151,6 +4503,24 @@ let openModalStack = [];
     const subjMap = getSubjectMap();
 
     let list = filterSessionsByPeriod(getActiveSessions(), period);
+
+    const semFilter = $('filter-semester')?.value || 'all';
+    if (semFilter !== 'all') {
+      list = list.filter((s) => {
+        const subj = subjMap.get(s.subject_id);
+        if (!subj) return false;
+        const sem = getSubjectSemester(subj);
+        const per = getSubjectPeriod(subj);
+        if (semFilter === 's:1') return sem === 1;
+        if (semFilter === 's:2') return sem === 2;
+        if (semFilter === 's:1:nop') return sem === 1 && per === null;
+        if (semFilter === 's:2:nop') return sem === 2 && per === null;
+        if (semFilter === 'none') return sem === null;
+        if (semFilter.startsWith('p:')) return per === Number(semFilter.slice(2));
+        return true;
+      });
+    }
+
     if (subjId !== 'all') list = list.filter((s) => s.subject_id === subjId);
     if (work !== 'all') list = list.filter((s) => s.work_type === work);
     if (source !== 'all') list = list.filter((s) => s.source === source);
@@ -4166,11 +4536,33 @@ let openModalStack = [];
   }
 
   function renderHistoryFiltersMeta() {
+    const active = getActiveSubjects();
+
+    const fSem = $('filter-semester');
+    if (fSem) {
+      const prevSem = fSem.value;
+      let opts = '<option value="all">Tous semestres</option>'
+        + '<option value="s:1">Semestre 1</option>'
+        + '<option value="s:2">Semestre 2</option>';
+      if (profileUsesPeriods()) {
+        opts += '<option value="p:1">S1 · Période 1 (P1)</option>'
+          + '<option value="p:2">S1 · Période 2 (P2)</option>'
+          + '<option value="s:1:nop">S1 · Sans période</option>'
+          + '<option value="p:3">S2 · Période 3 (P3)</option>'
+          + '<option value="p:4">S2 · Période 4 (P4)</option>'
+          + '<option value="s:2:nop">S2 · Sans période</option>';
+      }
+      if (active.some((s) => getSubjectSemester(s) === null)) {
+        opts += '<option value="none">Non classées</option>';
+      }
+      fSem.innerHTML = opts;
+      if (prevSem && Array.from(fSem.options).some((o) => o.value === prevSem)) fSem.value = prevSem;
+    }
+
     const fSubj = $('filter-subject');
     const prev = fSubj.value;
-    const active = getActiveSubjects();
     fSubj.innerHTML = '<option value="all">Toutes les matières</option>'
-      + active.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+      + (active.length ? buildSubjectOptionsHtml(active) : '');
     if (prev && (prev === 'all' || active.some((s) => s.id === prev))) fSubj.value = prev;
 
     const fWork = $('filter-work');
@@ -4203,6 +4595,7 @@ let openModalStack = [];
     tbody.innerHTML = list.map((s) => {
       const subj = subjMap.get(s.subject_id);
       const color = safeColor(subj?.color);
+      const termBadges = subj ? renderTermBadges(subj) : '';
       const workCls = s.work_type === 'TP / Code' ? 'badge badge-code' : 'badge badge-work';
       const srcCls = `badge badge-${SOURCES.includes(s.source) ? s.source : 'manual'}`;
       const timeRange = s.start_time && s.end_time ? `<div class="xs muted tabular">${escapeHtml(s.start_time)} – ${escapeHtml(s.end_time)}</div>` : '';
@@ -4213,7 +4606,7 @@ let openModalStack = [];
 
       return `<tr>
         <td style="white-space:nowrap;"><div>${escapeHtml(formatDateFr(s.session_date))}</div>${timeRange}</td>
-        <td><span style="display:inline-flex;align-items:center;gap:8px;font-weight:600;"><span class="color-dot" style="background:${color}"></span>${escapeHtml(subj?.name || 'Matière')}</span></td>
+        <td><div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;"><span style="display:inline-flex;align-items:center;gap:8px;font-weight:600;"><span class="color-dot" style="background:${color}"></span>${escapeHtml(subj?.name || 'Matière')}</span>${termBadges}</div></td>
         <td><span class="${workCls}">${escapeHtml(s.work_type)}</span></td>
         <td>${chapNote}</td>
         <td><span class="${srcCls}">${escapeHtml(SOURCE_LABELS[s.source] || 'Manuelle')}</span></td>
@@ -4228,6 +4621,7 @@ let openModalStack = [];
     mobile.innerHTML = list.map((s) => {
       const subj = subjMap.get(s.subject_id);
       const color = safeColor(subj?.color);
+      const termBadges = subj ? renderTermBadges(subj) : '';
       const srcCls = `badge badge-${SOURCES.includes(s.source) ? s.source : 'manual'}`;
       const workCls = s.work_type === 'TP / Code' ? 'badge badge-code' : 'badge badge-work';
       const timeRange = s.start_time && s.end_time ? ` · ${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}` : '';
@@ -4241,6 +4635,7 @@ let openModalStack = [];
         </div>
         <div class="xs muted">${escapeHtml(formatDateFr(s.session_date))}${timeRange}</div>
         <div style="display:flex; flex-wrap:wrap; gap:6px;">
+          ${termBadges}
           <span class="${workCls}">${escapeHtml(s.work_type)}</span>
           <span class="${srcCls}">${escapeHtml(SOURCE_LABELS[s.source] || 'Manuelle')}</span>
         </div>
@@ -4272,7 +4667,7 @@ let openModalStack = [];
     $('sess-error').classList.add('hidden');
 
     const subjSel = $('sess-subject');
-    subjSel.innerHTML = active.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.pole)})</option>`).join('');
+    subjSel.innerHTML = buildSubjectOptionsHtml(active);
     const workSel = $('sess-work-type');
     workSel.innerHTML = WORK_TYPES.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join('');
 
@@ -4421,6 +4816,38 @@ let openModalStack = [];
   }
 
   // ---- Matières ----
+  function syncSubjectPeriodSelect(selectedPeriod = '') {
+    const field = $('subj-period-field');
+    const hint = $('subj-period-hint');
+    const perSel = $('subj-period');
+    const semVal = $('subj-semester').value;
+
+    const useP = profileUsesPeriods();
+    field.classList.toggle('hidden', !useP);
+    if (!useP) {
+      hint.classList.add('hidden');
+      return;
+    }
+
+    const allowed = getAllowedPeriodsForSemester(semVal);
+    perSel.innerHTML = '<option value="">Aucune période précise</option>'
+      + allowed.map((p) => `<option value="${p}">P${p} — Période ${p} (S${periodToSemester(p)})</option>`).join('');
+
+    const pNorm = normalizePeriod(selectedPeriod);
+    perSel.value = pNorm !== null && allowed.includes(pNorm) ? String(pNorm) : '';
+
+    if (perSel.value) {
+      hint.textContent = `P${perSel.value} est automatiquement rattachée au Semestre ${periodToSemester(perSel.value)}.`;
+    } else if (semVal === '1') {
+      hint.textContent = 'Périodes possibles pour le Semestre 1 : P1 et P2.';
+    } else if (semVal === '2') {
+      hint.textContent = 'Périodes possibles pour le Semestre 2 : P3 et P4.';
+    } else {
+      hint.textContent = 'Choisir P1 ou P2 place la matière en S1 · P3 ou P4 en S2.';
+    }
+    hint.classList.remove('hidden');
+  }
+
   function openSubjectModal(subjectId = null) {
     state.editingSubjectId = subjectId;
     const isEdit = Boolean(subjectId);
@@ -4438,12 +4865,23 @@ let openModalStack = [];
       const g = Number(s.weekly_goal_minutes) || 0;
       $('subj-goal-h').value = String(Math.floor(g / 60));
       $('subj-goal-m').value = String(g % 60);
+      const sem = getSubjectSemester(s);
+      $('subj-semester').value = sem !== null ? String(sem) : '';
+      syncSubjectPeriodSelect(s.period);
       state.subjectColorPick = safeColor(s.color);
     } else {
       $('subj-name').value = '';
       $('subj-pole').value = '';
       $('subj-goal-h').value = '3';
       $('subj-goal-m').value = '0';
+      const defaultSem = (state.subjSemester === '1' || state.subjSemester === '2')
+        ? state.subjSemester
+        : (['1', '2'].includes(state.subjPeriodFilter) ? '1' : (['3', '4'].includes(state.subjPeriodFilter) ? '2' : ''));
+      $('subj-semester').value = defaultSem;
+      const defaultPer = (profileUsesPeriods() && ['1', '2', '3', '4'].includes(state.subjPeriodFilter))
+        ? state.subjPeriodFilter
+        : '';
+      syncSubjectPeriodSelect(defaultPer);
       state.subjectColorPick = SUBJECT_COLORS[state.subjects.length % SUBJECT_COLORS.length];
     }
 
@@ -4476,12 +4914,25 @@ let openModalStack = [];
 
     if (!name) return showFormError(errEl, 'Le nom de la matière est requis.');
 
+    const prevSubj = state.editingSubjectId ? state.subjects.find((s) => s.id === state.editingSubjectId) : null;
+    let term;
+    if (profileUsesPeriods()) {
+      term = normalizeSemesterPeriod($('subj-semester').value, $('subj-period').value);
+    } else {
+      const semOnly = normalizeSemester($('subj-semester').value);
+      const keepPrevPeriod = prevSubj && semOnly !== null && periodToSemester(prevSubj.period) === semOnly
+        ? normalizePeriod(prevSubj.period)
+        : null;
+      term = { semester: semOnly, period: keepPrevPeriod };
+    }
+
     const nowIso = new Date().toISOString();
     if (state.editingSubjectId) {
       const idx = state.subjects.findIndex((s) => s.id === state.editingSubjectId);
       if (idx < 0) return;
       const updated = Object.assign({}, state.subjects[idx], {
-        name, pole, color: state.subjectColorPick, weekly_goal_minutes: goalMin, updated_at: nowIso
+        name, pole, color: state.subjectColorPick, weekly_goal_minutes: goalMin,
+        semester: term.semester, period: term.period, updated_at: nowIso
       });
       state.subjects[idx] = updated;
       saveLocalCache();
@@ -4492,6 +4943,7 @@ let openModalStack = [];
         id: generateUUID(),
         user_id: state.user.id,
         name, pole, color: state.subjectColorPick, weekly_goal_minutes: goalMin,
+        semester: term.semester, period: term.period,
         archived_at: null, created_at: nowIso, updated_at: nowIso
       };
       state.subjects.push(created);
@@ -4648,7 +5100,8 @@ let openModalStack = [];
         theme: state.profile.theme,
         pomodoro_focus: state.profile.pomodoro_focus,
         pomodoro_short: state.profile.pomodoro_short,
-        pomodoro_long: state.profile.pomodoro_long
+        pomodoro_long: state.profile.pomodoro_long,
+        use_periods: Boolean(state.profile.use_periods)
       },
       subjects: state.subjects,
       sessions: state.sessions
@@ -4658,7 +5111,7 @@ let openModalStack = [];
   }
 
   function buildCsvString(sessions, subjMap) {
-    const header = ['Date', 'Matière', 'Pôle', 'Type de travail', 'Chapitre', 'Origine', 'Début', 'Fin', 'Durée (min)', 'Notes'];
+    const header = ['Date', 'Matière', 'Pôle', 'Semestre', 'Période', 'Type de travail', 'Chapitre', 'Origine', 'Début', 'Fin', 'Durée (min)', 'Notes'];
     const rows = [header.map(csvCell).join(';')];
     const sorted = sessions.slice().sort((a, b) => b.session_date.localeCompare(a.session_date));
     for (const s of sorted) {
@@ -4667,6 +5120,8 @@ let openModalStack = [];
         s.session_date,
         subj?.name || '',
         subj?.pole || '',
+        subj && getSubjectSemester(subj) !== null ? `S${getSubjectSemester(subj)}` : '',
+        subj && getSubjectPeriod(subj) !== null ? `P${getSubjectPeriod(subj)}` : '',
         s.work_type || '',
         s.chapter || '',
         SOURCE_LABELS[s.source] || s.source || '',
@@ -4725,6 +5180,7 @@ let openModalStack = [];
     $('prof-name').value = p.display_name || '';
     $('prof-email').textContent = state.user?.email || '';
     $('prof-new-pin').value = '';
+    $('prof-use-periods').checked = Boolean(p.use_periods);
     state.profileAvatarPick = p.avatar || '🎓';
     state.profileAccentPick = safeColor(p.accent_color, '#4F46E5');
 
@@ -4803,14 +5259,34 @@ let openModalStack = [];
     let addedSubj = 0;
     let addedSess = 0;
 
+    // Préférence de période importée (sauvegarde complète uniquement)
+    if (raw.scope === 'full_profile' && raw.profile && typeof raw.profile.use_periods === 'boolean' && state.profile) {
+      state.profile.use_periods = raw.profile.use_periods;
+      enqueueOp('profiles', 'upsert', state.profile.id, state.profile);
+    }
+
     for (const rs of rawSubjects) {
       const name = String(rs.name || '').trim();
       if (!name) continue;
       const oldId = String(rs.id ?? name);
+      const impTerm = normalizeSemesterPeriod(rs.semester, rs.period);
+
       if (existingByName.has(name.toLowerCase())) {
-        idMap.set(oldId, existingByName.get(name.toLowerCase()));
+        const existingId = existingByName.get(name.toLowerCase());
+        idMap.set(oldId, existingId);
+        const existing = state.subjects.find((x) => x.id === existingId);
+        if (existing && ((existing.semester == null && impTerm.semester !== null) || (existing.period == null && impTerm.period !== null))) {
+          const updated = Object.assign({}, existing, {
+            semester: existing.semester ?? impTerm.semester,
+            period: existing.period ?? impTerm.period,
+            updated_at: nowIso
+          });
+          Object.assign(existing, updated);
+          enqueueOp('subjects', 'upsert', updated.id, updated);
+        }
         continue;
       }
+
       const newId = isValidUUID(rs.id) && !state.subjects.some((x) => x.id === rs.id) ? rs.id : generateUUID();
       const subj = {
         id: newId,
@@ -4819,6 +5295,8 @@ let openModalStack = [];
         pole: String(rs.pole || 'Général').slice(0, 60),
         color: safeColor(rs.color, '#4F46E5'),
         weekly_goal_minutes: clampInt(rs.weekly_goal_minutes ?? rs.weeklyGoalMinutes ?? ((Number(rs.weeklyGoal) || 3) * 60), 0, 3600, 180),
+        semester: impTerm.semester,
+        period: impTerm.period,
         archived_at: rs.archived_at || null,
         created_at: rs.created_at || nowIso,
         updated_at: nowIso
@@ -4976,6 +5454,12 @@ let openModalStack = [];
     state.queue = [];
     // Le cache de l'utilisateur conserve son drapeau : il est relu à la prochaine connexion (loadLocalCache)
     state.needsFullPull = false;
+    // Filtres semestre / période réinitialisés pour ne pas garder un P1 actif sur l'autre profil
+    state.dashSemester = 'all';
+    state.dashPeriodFilter = 'all';
+    state.subjSemester = 'all';
+    state.subjPeriodFilter = 'all';
+    if (state.chartGroup === 'period') state.chartGroup = 'subject';
     state.timer = {
       running: false, startedAt: null, firstStartedAt: null, lastStoppedAt: null,
       elapsedMs: 0, subjectId: '', workType: 'Cours', chapter: '', notes: '',
@@ -5007,6 +5491,8 @@ let openModalStack = [];
         pole: p.pole,
         color: p.color,
         weekly_goal_minutes: p.weekly_goal_minutes,
+        semester: null,
+        period: null,
         archived_at: null,
         created_at: nowIso,
         updated_at: nowIso
@@ -5032,7 +5518,7 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.7';
+  const APP_VERSION = '5.8';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
@@ -5346,6 +5832,54 @@ let openModalStack = [];
       btn.addEventListener('click', () => { state.chartGroup = btn.dataset.chartGroup; renderDashboard(); });
     });
 
+    // Filtres Semestre / Période (Tableau de bord)
+    $('dash-scope-bar').addEventListener('click', (e) => {
+      const semBtn = e.target.closest('[data-dash-sem]');
+      if (semBtn) {
+        state.dashSemester = semBtn.dataset.dashSem;
+        const allowed = getAllowedPeriodsForSemester(state.dashSemester).map(String);
+        if (state.dashPeriodFilter !== 'all' && state.dashPeriodFilter !== 'none' && !allowed.includes(state.dashPeriodFilter)) {
+          state.dashPeriodFilter = 'all';
+        }
+        renderDashboard();
+        return;
+      }
+      const perBtn = e.target.closest('[data-dash-term-period]');
+      if (perBtn) {
+        state.dashPeriodFilter = perBtn.dataset.dashTermPeriod;
+        renderDashboard();
+      }
+    });
+
+    // Filtres Semestre / Période (Matières)
+    $('subjects-scope-bar').addEventListener('click', (e) => {
+      const semBtn = e.target.closest('[data-subj-sem]');
+      if (semBtn) {
+        state.subjSemester = semBtn.dataset.subjSem;
+        const allowed = getAllowedPeriodsForSemester(state.subjSemester).map(String);
+        if (state.subjPeriodFilter !== 'all' && state.subjPeriodFilter !== 'none' && !allowed.includes(state.subjPeriodFilter)) {
+          state.subjPeriodFilter = 'all';
+        }
+        renderSubjects();
+        return;
+      }
+      const perBtn = e.target.closest('[data-subj-term-period]');
+      if (perBtn) {
+        state.subjPeriodFilter = perBtn.dataset.subjTermPeriod;
+        renderSubjects();
+      }
+    });
+
+    // Liaison automatique Période <-> Semestre dans la modale Matière
+    $('subj-semester').addEventListener('change', () => {
+      syncSubjectPeriodSelect($('subj-period').value);
+    });
+    $('subj-period').addEventListener('change', () => {
+      const p = normalizePeriod($('subj-period').value);
+      if (p !== null) $('subj-semester').value = String(periodToSemester(p));
+      syncSubjectPeriodSelect($('subj-period').value);
+    });
+
     // Matières & Corbeille
     $('btn-add-subject').addEventListener('click', () => openSubjectModal(null));
     $('btn-toggle-trash').addEventListener('click', () => {
@@ -5359,6 +5893,11 @@ let openModalStack = [];
       if (act === 'new-subject') openSubjectModal(null);
       else if (act === 'edit-subject') openSubjectModal(btn.dataset.id);
       else if (act === 'archive-subject') archiveSubject(btn.dataset.id);
+      else if (act === 'reset-subj-filter') {
+        state.subjSemester = 'all';
+        state.subjPeriodFilter = 'all';
+        renderSubjects();
+      }
     });
     $('trash-list').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
@@ -5371,7 +5910,7 @@ let openModalStack = [];
     // Historique
     $('btn-add-session').addEventListener('click', () => openSessionModal(null));
     $('btn-empty-add-session').addEventListener('click', () => openSessionModal(null));
-    ['filter-period', 'filter-subject', 'filter-work', 'filter-source', 'filter-search'].forEach((id) => {
+    ['filter-period', 'filter-semester', 'filter-subject', 'filter-work', 'filter-source', 'filter-search'].forEach((id) => {
       $(id).addEventListener('input', renderHistory);
       $(id).addEventListener('change', renderHistory);
     });
@@ -5468,6 +6007,12 @@ let openModalStack = [];
       state.profile.display_name = $('prof-name').value.trim() || 'Étudiant';
       state.profile.avatar = state.profileAvatarPick;
       state.profile.accent_color = state.profileAccentPick;
+      state.profile.use_periods = Boolean($('prof-use-periods').checked);
+      if (!state.profile.use_periods) {
+        state.dashPeriodFilter = 'all';
+        state.subjPeriodFilter = 'all';
+        if (state.chartGroup === 'period') state.chartGroup = 'subject';
+      }
       saveLocalCache();
       enqueueOp('profiles', 'upsert', state.profile.id, state.profile);
       applyThemeAndAccent();
