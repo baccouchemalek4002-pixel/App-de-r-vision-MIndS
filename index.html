@@ -1373,8 +1373,8 @@
         Il ne reste qu'à relier cette application à ton projet Supabase. Ouvre le fichier <strong>index.html</strong> avec un éditeur de texte (Bloc-notes, VS Code…) et remplace les 2 valeurs dans <code>SUPABASE_CONFIG</code> tout en haut du script :
       </p>
       <div class="code-box">const SUPABASE_CONFIG = {
-  url: 'https://mvflybydqspuqokzpnup.supabase.co',
-  anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im12Zmx5YnlkcXNwdXFva3pwbnVwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3NjA3ODksImV4cCI6MjExMzMzNjc4OX0.MXZx86mp2GA2gUYmjAV_Dqj5s6CcfC9UIvbwwn0DwMI ',
+  url: 'https://abcdefghijkl.supabase.co',
+  anonKey: 'sb_publishable_...',
 };</div>
       <div class="form-warn" style="margin:12px 0;">
         Utilise uniquement la clé publique (<strong>Publishable</strong> ou <strong>anon public</strong>). Ne mets jamais la clé <strong>secret / service_role</strong> dans ce fichier.
@@ -1991,7 +1991,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn" id="sd-btn-cancel" data-close="modal-secure-delete">Annuler</button>
-        <button type="button" class="btn" id="sd-btn-back" style="margin-right:auto;" class="hidden">← Retour</button>
+        <button type="button" class="btn hidden" id="sd-btn-back" style="margin-right:auto;">← Retour</button>
         <button type="button" class="btn btn-primary" id="sd-btn-next">Continuer →</button>
         <button type="button" class="btn btn-danger hidden" id="sd-btn-confirm" disabled>Supprimer définitivement</button>
       </div>
@@ -2132,9 +2132,8 @@
    * 1. CONFIGURATION SUPABASE — À COMPLÉTER AVEC TES 2 CLÉS PUBLIQUES
    * ===================================================================== */
   const SUPABASE_CONFIG = {
-    url: 'https://mvflybydqspuqokzpnup.supabase.co',        // ex: https://abcdefghijkl.supabase.co
-    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im12Zmx5YnlkcXNwdXFva3pwbnVwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3NjA3ODksImV4cCI6MjExMzMzNjc4OX0.MXZx86mp2GA2gUYmjAV_Dqj5s6CcfC9UIvbwwn0DwMI 
-', // ex: sb_publishable_... ou anon public
+    url: 'https://mvflybydqspuqokzpnup.supabase.co',
+    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im12Zmx5YnlkcXNwdXFva3pwbnVwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3NjA3ODksImV4cCI6MjExMzMzNjc4OX0.MXZx86mp2GA2gUYmjAV_Dqj5s6CcfC9UIvbwwn0DwMI',
   };
 
   /* =====================================================================
@@ -2473,6 +2472,7 @@
   }
 
   let activeModalReturnFocus = null;
+  let confirmCancelResolver = null;
 
   function openModal(id) {
     const el = $(id);
@@ -2487,6 +2487,11 @@
     const el = $(id);
     if (!el) return;
     el.classList.add('hidden');
+    if (id === 'modal-confirm' && confirmCancelResolver) {
+      const fn = confirmCancelResolver;
+      confirmCancelResolver = null;
+      fn('cancel');
+    }
     if (activeModalReturnFocus && typeof activeModalReturnFocus.focus === 'function') {
       activeModalReturnFocus.focus();
       activeModalReturnFocus = null;
@@ -2513,10 +2518,18 @@
       }
 
       const cleanup = (result) => {
+        confirmCancelResolver = null;
         okBtn.onclick = null;
         cancelBtn.onclick = null;
         altBtn.onclick = null;
         closeModal('modal-confirm');
+        resolve(result);
+      };
+
+      confirmCancelResolver = (result) => {
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        altBtn.onclick = null;
         resolve(result);
       };
 
@@ -2746,8 +2759,7 @@
             const res = await sb.from(op.table).upsert(row, { onConflict: 'id' });
             error = res.error;
           } else if (op.action === 'delete') {
-            const pkCol = op.table === 'profiles' ? 'id' : 'id';
-            const res = await sb.from(op.table).delete().eq(pkCol, op.id);
+            const res = await sb.from(op.table).delete().eq('id', op.id);
             error = res.error;
           }
         } catch (netErr) {
