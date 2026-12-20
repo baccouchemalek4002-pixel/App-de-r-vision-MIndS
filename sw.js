@@ -3,7 +3,7 @@
  * ============================================================ */
 'use strict';
 
-const CACHE_NAME = 'chronorevision-shell-v3';
+const CACHE_NAME = 'chronorevision-shell-v4';
 
 // Fichiers locaux essentiels (chemins relatifs compatibles Netlify & GitHub Pages)
 const LOCAL_ASSETS = [
@@ -70,6 +70,58 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
+});
+
+/* ------------------------------------------------------------
+ * Notifications : Web Push (VAPID), clic, balayage
+ * ------------------------------------------------------------ */
+const LIVE_TIMER_TAG = 'chrono-live-timer';
+
+// Réception d'un Push serveur (alertes pg_cron / test). Titre toujours fixe.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (_err) {
+    try { data = { body: event.data ? event.data.text() : '' }; } catch (_e) { data = {}; }
+  }
+  const body = String(data.body || 'Nouvelle notification');
+  const options = {
+    body,
+    icon: './icon-192.png',
+    badge: './icon-192.png',
+    tag: String(data.tag || 'chrono-push'),
+    data: { url: String(data.url || './'), kind: String(data.kind || 'push') }
+  };
+  event.waitUntil(self.registration.showNotification('ChronoRévision', options));
+});
+
+// Clic : fermer la notification, ramener un onglet existant au premier plan ou ouvrir l'app
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const targetUrl = new URL('./', self.registration.scope).href;
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of all) {
+      if (client.url && client.url.startsWith(targetUrl) && 'focus' in client) {
+        try { return await client.focus(); } catch (_err) { /* on tente l'ouverture */ }
+      }
+    }
+    if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+    return undefined;
+  })());
+});
+
+// Balayage / suppression de la notification du minuteur : prévenir les onglets ouverts
+self.addEventListener('notificationclose', (event) => {
+  const notif = event.notification;
+  if (!notif || notif.tag !== LIVE_TIMER_TAG) return;
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of all) {
+      try { client.postMessage({ type: 'LIVE_TIMER_NOTIF_DISMISSED' }); } catch (_err) { /* noop */ }
+    }
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
