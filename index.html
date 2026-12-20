@@ -1303,6 +1303,35 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
+    /* ---------- Update Banner (PWA) ---------- */
+    .update-banner {
+      position: fixed;
+      top: calc(12px + env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 210;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px 9px 15px;
+      border-radius: 14px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1.5px solid var(--accent-border);
+      box-shadow: var(--shadow-lg);
+      max-width: calc(100vw - 24px);
+      animation: bannerIn 0.22s ease;
+    }
+    .update-banner-text {
+      font-size: 0.87rem;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+    @keyframes bannerIn {
+      from { opacity: 0; transform: translate(-50%, -10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+
     /* ---------- Responsive ---------- */
     @media (max-width: 980px) {
       .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -2138,6 +2167,13 @@
 
   <!-- Input fichier caché pour l'import JSON -->
   <input type="file" id="hidden-json-input" accept=".json,application/json" class="hidden">
+
+  <!-- Bandeau mise à jour PWA -->
+  <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+    <span class="update-banner-text">✨ Nouvelle version disponible</span>
+    <button type="button" id="btn-apply-update" class="btn btn-primary btn-sm">Actualiser</button>
+    <button type="button" id="btn-dismiss-update" class="btn btn-icon btn-ghost" style="width:30px;height:30px;" aria-label="Plus tard">✕</button>
+  </div>
 
   <!-- Conteneur notifications toast -->
   <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
@@ -4670,12 +4706,158 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
+  const APP_VERSION = '5.1';
+  let swInitialized = false;
+  let waitingSw = null;
+  let swReg = null;
+  let lastUpdateCheckAt = 0;
+  let updateDismissed = false;
+  let reloadingForUpdate = false;
+
+  function showUpdateBanner() {
+    if (updateDismissed) return;
+    const banner = $('update-banner');
+    if (banner) banner.classList.remove('hidden');
+  }
+
+  async function applyAppUpdate() {
+    if (!navigator.onLine) {
+      showToast('Reconnecte-toi à internet pour appliquer la mise à jour.', 'warning');
+      return;
+    }
+    const btn = $('btn-apply-update');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Actualisation…';
+    }
+    if (state.user && state.timer.running) {
+      persistTimerState();
+    }
+    if ('caches' in window) {
+      try {
+        const names = await caches.keys();
+        await Promise.all(names.map(async (name) => {
+          const cache = await caches.open(name);
+          const keys = await cache.keys();
+          await Promise.all(keys.map((req) => {
+            const url = new URL(req.url);
+            if (url.origin === location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('/index.html') || url.search.includes('vcheck='))) {
+              return cache.delete(req);
+            }
+            return Promise.resolve();
+          }));
+        }));
+      } catch (_e) { /* noop */ }
+    }
+    if (waitingSw) {
+      reloadingForUpdate = true;
+      waitingSw.postMessage({ type: 'SKIP_WAITING' });
+      setTimeout(() => { window.location.reload(); }, 700);
+    } else {
+      window.location.reload();
+    }
+  }
+
+  async function checkForAppUpdate(force = false) {
+    if (!navigator.onLine) return;
+    const isSecure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!isSecure) return;
+    const now = Date.now();
+    if (!force && now - lastUpdateCheckAt < 60000) return;
+    lastUpdateCheckAt = now;
+
+    if (swReg) {
+      try { await swReg.update(); } catch (_e) { /* noop */ }
+      if (swReg.waiting) {
+        waitingSw = swReg.waiting;
+        showUpdateBanner();
+        return;
+      }
+    }
+
+    try {
+      const res = await fetch(`./index.html?vcheck=${now}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const html = await res.text();
+      if ('caches' in window) {
+        try {
+          const names = await caches.keys();
+          for (const name of names) {
+            const cache = await caches.open(name);
+            const keys = await cache.keys();
+            for (const req of keys) {
+              if (req.url.includes('vcheck=')) await cache.delete(req);
+            }
+          }
+        } catch (_e) { /* noop */ }
+      }
+      const verMatch = /const APP_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(html);
+      if (verMatch && verMatch[1] !== APP_VERSION) {
+        showUpdateBanner();
+        return;
+      }
+      const serverMod = Date.parse(res.headers.get('last-modified') || '');
+      const docMod = Date.parse(document.lastModified || '');
+      if (Number.isFinite(serverMod) && Number.isFinite(docMod) && serverMod > docMod + 10000) {
+        showUpdateBanner();
+      }
+    } catch (_e) { /* hors-ligne */ }
+  }
+
   function registerServiceWorker() {
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js').catch((err) => {
+    if (swInitialized) return;
+    swInitialized = true;
+
+    const btnApply = $('btn-apply-update');
+    const btnDismiss = $('btn-dismiss-update');
+    if (btnApply) btnApply.addEventListener('click', applyAppUpdate);
+    if (btnDismiss) {
+      btnDismiss.addEventListener('click', () => {
+        updateDismissed = true;
+        $('update-banner')?.classList.add('hidden');
+      });
+    }
+
+    const isSecure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (!isSecure) return;
+
+    if ('serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloadingForUpdate) {
+          window.location.reload();
+        } else if (hadController) {
+          showUpdateBanner();
+        }
+      });
+
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        swReg = reg;
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          waitingSw = reg.waiting;
+          showUpdateBanner();
+        }
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              waitingSw = installing;
+              showUpdateBanner();
+            }
+          });
+        });
+      }).catch((err) => {
         console.warn('Service Worker non enregistré :', err);
       });
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkForAppUpdate(false);
+    });
+    window.addEventListener('online', () => checkForAppUpdate(false));
+    setTimeout(() => checkForAppUpdate(true), 4000);
   }
 
   function bindEvents() {
