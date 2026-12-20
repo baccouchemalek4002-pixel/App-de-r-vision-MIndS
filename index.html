@@ -1217,6 +1217,13 @@
       background: var(--accent-soft);
     }
 
+    .push-device-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-xs);
+      background: var(--surface-2); font-size: 0.85rem;
+    }
+    .push-device-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    #push-test-result { white-space: pre-wrap; word-break: break-word; }
     .divider {
       height: 1px;
       background: var(--border);
@@ -1673,6 +1680,9 @@
               <button type="button" id="btn-timer-pause" class="btn btn-lg hidden">⏸ Pause</button>
               <button type="button" id="btn-timer-finish" class="btn btn-success-soft btn-lg hidden">✓ Terminer & Enregistrer</button>
               <button type="button" id="btn-timer-reset" class="btn btn-ghost hidden">↺ Réinitialiser</button>
+            </div>
+            <div style="display:flex; justify-content:center; margin-bottom:8px;">
+              <button type="button" id="btn-live-notif-show" class="btn btn-ghost btn-sm hidden">🔔 Afficher la notification du chrono</button>
             </div>
 
             <div class="timer-form">
@@ -2183,6 +2193,45 @@
           </span>
         </label>
 
+        <div class="divider"></div>
+        <div class="profile-section-title">Notifications</div>
+        <div id="push-status-box" class="form-info small">Vérification…</div>
+        <div id="push-ios-hint" class="form-warn small hidden">
+          📱 <strong>iPhone / iPad :</strong> les notifications Web Push ne fonctionnent que si l'app est installée sur l'écran d'accueil (Partager → Sur l'écran d'accueil), puis ouverte depuis cette icône.
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-push-enable">🔔 Activer les notifications</button>
+          <button type="button" class="btn btn-sm" id="btn-push-test">🧪 Envoyer une notification test</button>
+        </div>
+        <div id="push-test-result" class="form-info small hidden" role="status"></div>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <div class="xs muted fw-700">Appareils abonnés (alertes serveur)</div>
+          <div id="push-devices-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="prof-timer-alert">
+          <span><strong>Alerte « chrono oublié »</strong><br><span class="xs muted">Une notification si le minuteur tourne depuis plus de 3 h sans pause (une seule fois par session de chrono).</span></span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="prof-daily-enabled">
+          <span><strong>Rappel quotidien</strong><br><span class="xs muted">Si aucune session n'est enregistrée aujourd'hui, à l'heure choisie (fuseau Africa/Tunis).</span></span>
+        </label>
+        <div class="field">
+          <label for="prof-daily-hour">Heure du rappel quotidien</label>
+          <select id="prof-daily-hour" class="select"><option value="0">00h00</option><option value="1">01h00</option><option value="2">02h00</option><option value="3">03h00</option><option value="4">04h00</option><option value="5">05h00</option><option value="6">06h00</option><option value="7">07h00</option><option value="8">08h00</option><option value="9">09h00</option><option value="10">10h00</option><option value="11">11h00</option><option value="12">12h00</option><option value="13">13h00</option><option value="14">14h00</option><option value="15">15h00</option><option value="16">16h00</option><option value="17">17h00</option><option value="18">18h00</option><option value="19">19h00</option><option value="20">20h00</option><option value="21">21h00</option><option value="22">22h00</option><option value="23">23h00</option></select>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="prof-weekly-enabled">
+          <span><strong>Bilan hebdomadaire des objectifs</strong><br><span class="xs muted">Chaque dimanche à 19h00 : temps de la semaine comparé à tes objectifs hebdomadaires.</span></span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="prof-live-enabled">
+          <span><strong>Notification du minuteur en cours</strong><br><span class="xs muted">Affiche le temps écoulé dans une notification que tu peux balayer à tout moment.</span></span>
+        </label>
+        <p class="xs muted" style="margin:0;">
+          ℹ️ <strong>Limites des PWA :</strong> la notification du chrono avance tant que l'app ou l'onglet est actif et non suspendu par le système. Si Android ou iOS ferme complètement le navigateur en arrière-plan, le compteur ne peut plus se rafraîchir (seule l'alerte serveur « chrono &gt; 3 h » fonctionne alors app fermée). N'oublie pas d'appuyer sur « Enregistrer les préférences » pour valider les réglages ci-dessus.
+        </p>
+
         <div style="display:flex; justify-content:flex-end;">
           <button type="button" class="btn btn-primary btn-sm" id="btn-save-profile">Enregistrer les préférences</button>
         </div>
@@ -2272,6 +2321,13 @@
   'use strict';
 
   /* =====================================================================
+   * 0. CLÉ PUBLIQUE VAPID (Web Push) — À REMPLACER PAR LA TIENNE
+   *    (la clé PRIVÉE ne doit JAMAIS apparaître ici : secret Supabase uniquement)
+   * ===================================================================== */
+  const VAPID_PUBLIC_KEY = 'BLNkGXJ2cuMTO9RZbOADrNsT5pqGmpXhYgqfsPWFcJbBP4-YEO87jeZQAfO9uV4KLu0g1RGlhlSvcHUQXtW0-XY';
+  const PUSH_FUNCTION_NAME = 'push-notify';
+
+  /* =====================================================================
    * 1. CONFIGURATION SUPABASE — À COMPLÉTER AVEC TES 2 CLÉS PUBLIQUES
    * ===================================================================== */
   const SUPABASE_CONFIG = {
@@ -2334,6 +2390,15 @@
   let timerSyncDebounceId = null;
   let isPushingTimer = false;
   let timerColumnMissing = false;
+  let liveNotifSig = '';
+  let liveNotifLastAt = 0;
+  let liveNotifBusy = false;
+  let liveNotifPending = false;
+  let liveNotifShown = false;
+  let liveNotifIgnoreUntil = 0;
+  let liveNotifDismissedFor = null; // startedAt (ou lastStoppedAt) de la session dont la notif a été balayée
+  let liveNotifDismissedUid = null;
+  let liveNotifMsgBound = false;
 
   const state = {
     user: null, // { id, email }
@@ -2729,6 +2794,12 @@ let openModalStack = [];
       pomodoro_long: 15,
       delete_pin: null,
       use_periods: false,
+      timer_alert_enabled: true,
+      daily_reminder_enabled: true,
+      daily_reminder_hour: 20,
+      weekly_summary_enabled: true,
+      live_timer_notif_enabled: true,
+      notify_timezone: 'Africa/Tunis',
       initialized: false,
       updated_at: new Date().toISOString()
     };
@@ -2914,6 +2985,12 @@ let openModalStack = [];
       pomodoro_long: clampInt(p.pomodoro_long, 5, 60, 15),
       delete_pin: p.delete_pin ? String(p.delete_pin) : null,
       use_periods: Boolean(p.use_periods),
+      timer_alert_enabled: p.timer_alert_enabled !== false,
+      daily_reminder_enabled: p.daily_reminder_enabled !== false,
+      daily_reminder_hour: clampInt(p.daily_reminder_hour, 0, 23, 20),
+      weekly_summary_enabled: p.weekly_summary_enabled !== false,
+      live_timer_notif_enabled: p.live_timer_notif_enabled !== false,
+      notify_timezone: safeTimeZone(p.notify_timezone),
       initialized: Boolean(p.initialized),
       updated_at: new Date().toISOString()
     };
@@ -3219,7 +3296,7 @@ let openModalStack = [];
       let hasChanges = !useDelta;
       if (useDelta) {
         const prevP = state.profile;
-        if (!prevP || prevP.updated_at !== mergedProfile.updated_at || prevP.theme !== mergedProfile.theme || prevP.display_name !== mergedProfile.display_name || Boolean(prevP.use_periods) !== Boolean(mergedProfile.use_periods)) {
+        if (!prevP || prevP.updated_at !== mergedProfile.updated_at || prevP.theme !== mergedProfile.theme || prevP.display_name !== mergedProfile.display_name || Boolean(prevP.use_periods) !== Boolean(mergedProfile.use_periods) || notifPrefsDiffer(prevP, mergedProfile)) {
           hasChanges = true;
         }
         if (!hasChanges) {
@@ -3913,6 +3990,8 @@ let openModalStack = [];
     } else {
       document.title = 'ChronoRévision';
     }
+
+    liveNotifTick(false);
   }
 
   function syncTimerLoop() {
@@ -5181,6 +5260,7 @@ let openModalStack = [];
     $('prof-email').textContent = state.user?.email || '';
     $('prof-new-pin').value = '';
     $('prof-use-periods').checked = Boolean(p.use_periods);
+    fillNotifPrefsForm(p);
     state.profileAvatarPick = p.avatar || '🎓';
     state.profileAccentPick = safeColor(p.accent_color, '#4F46E5');
 
@@ -5206,6 +5286,7 @@ let openModalStack = [];
 
     updateSyncPill();
     openModal('modal-profile');
+    refreshNotifSection();
   }
 
   /* =====================================================================
@@ -5401,6 +5482,7 @@ let openModalStack = [];
     if (isOnlineBoot && sb) {
       subscribeRealtime();
       pullFromServer(false);
+      setTimeout(ensurePushOwnership, 2500);
     } else {
       setSyncStatus('offline');
     }
@@ -5435,6 +5517,7 @@ let openModalStack = [];
       if (choice !== 'ok') return;
     }
 
+    await cleanupPushOnLogout();
     unsubscribeRealtime();
     if (sb) {
       try { await sb.auth.signOut(); } catch (_e) { /* noop */ }
@@ -5518,7 +5601,522 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.8';
+  /* =====================================================================
+   * 12. NOTIFICATIONS : Web Push (VAPID) + notification locale du minuteur
+   *     Rien ici ne passe par state.queue ni par le cache métier.
+   * ===================================================================== */
+  const LIVE_NOTIF_TAG = 'chrono-live-timer';
+  const LIVE_NOTIF_REFRESH_MS = 15000;
+  const NOTIF_PREF_KEYS = ['timer_alert_enabled', 'daily_reminder_enabled', 'daily_reminder_hour', 'weekly_summary_enabled', 'live_timer_notif_enabled', 'notify_timezone'];
+
+  function notifPrefsDiffer(a, b) {
+    return NOTIF_PREF_KEYS.some((k) => (a ? a[k] : null) !== (b ? b[k] : null));
+  }
+
+  function safeTimeZone(tz) {
+    const v = String(tz || '').trim();
+    if (!v) return 'Africa/Tunis';
+    try { new Intl.DateTimeFormat('fr-FR', { timeZone: v }); return v; } catch (_e) { return 'Africa/Tunis'; }
+  }
+
+  function isVapidConfigured() {
+    return typeof VAPID_PUBLIC_KEY === 'string' && VAPID_PUBLIC_KEY.length > 40 && !VAPID_PUBLIC_KEY.startsWith('REMPLACE');
+  }
+
+  function isIosDevice() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function isStandaloneDisplay() {
+    return Boolean((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true);
+  }
+
+  function getNotifSupport() {
+    const hasSw = 'serviceWorker' in navigator;
+    const hasPush = 'PushManager' in window;
+    const hasNotif = 'Notification' in window;
+    const secure = Boolean(window.isSecureContext);
+    const iosNeedsInstall = isIosDevice() && !isStandaloneDisplay();
+    return { hasSw, hasPush, hasNotif, secure, iosNeedsInstall, ok: hasSw && hasPush && hasNotif && secure && !iosNeedsInstall };
+  }
+
+  // Ne jamais rester bloqué sur navigator.serviceWorker.ready : timeout + try/catch
+  async function getSwRegistration(timeoutMs = 4000) {
+    if (!('serviceWorker' in navigator)) return null;
+    try {
+      let reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.active) return reg;
+      reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
+      ]);
+      return reg || null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function guessDeviceLabel() {
+    const ua = navigator.userAgent || '';
+    let os = 'Appareil';
+    if (/android/i.test(ua)) os = 'Android';
+    else if (isIosDevice()) os = 'iOS';
+    else if (/windows/i.test(ua)) os = 'Windows';
+    else if (/mac os/i.test(ua)) os = 'macOS';
+    else if (/linux/i.test(ua)) os = 'Linux';
+    let br = 'Navigateur';
+    if (/edg\//i.test(ua)) br = 'Edge';
+    else if (/opr\/|opera/i.test(ua)) br = 'Opera';
+    else if (/firefox|fxios/i.test(ua)) br = 'Firefox';
+    else if (/chrome|crios/i.test(ua)) br = 'Chrome';
+    else if (/safari/i.test(ua)) br = 'Safari';
+    return `${os} · ${br}`;
+  }
+
+  function pushOptInKey(uid) { return `chronorevision_v5_push_optin_${uid}`; }
+
+  function subscriptionUsesCurrentKey(sub) {
+    try {
+      const cur = sub.options && sub.options.applicationServerKey;
+      if (!cur) return true;
+      const a = new Uint8Array(cur);
+      const b = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+      return true;
+    } catch (_e) {
+      return true;
+    }
+  }
+
+  function createPushSubscription(reg) {
+    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) });
+  }
+
+  function isRlsError(err) {
+    const msg = String(err && err.message || '').toLowerCase();
+    return (err && err.code === '42501') || msg.includes('row-level security');
+  }
+
+  async function savePushSubscription(sub) {
+    const json = sub.toJSON();
+    const p256dh = json.keys && json.keys.p256dh;
+    const auth = json.keys && json.keys.auth;
+    if (!json.endpoint || !p256dh || !auth) throw new Error('Abonnement Push incomplet (clés manquantes).');
+    const { error } = await sb.from('push_subscriptions').upsert({
+      user_id: state.user.id,
+      endpoint: json.endpoint,
+      p256dh,
+      auth,
+      device_label: guessDeviceLabel(),
+      updated_at: new Date().toISOString()
+    }, { onConflict: 'endpoint' });
+    if (error) throw error;
+  }
+
+  // Crée / réutilise l'abonnement du navigateur et l'attache au compte connecté.
+  // Si l'endpoint appartient encore à un autre compte (changement de profil sans déconnexion propre),
+  // on le détruit et on en crée un neuf pour ne jamais notifier le mauvais compte.
+  async function subscribeAndSave(reg) {
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !subscriptionUsesCurrentKey(sub)) {
+      try { await sub.unsubscribe(); } catch (_e) { /* noop */ }
+      sub = null;
+    }
+    if (!sub) sub = await createPushSubscription(reg);
+    try {
+      await savePushSubscription(sub);
+    } catch (err) {
+      if (!isRlsError(err)) throw err;
+      try { await sub.unsubscribe(); } catch (_e) { /* noop */ }
+      sub = await createPushSubscription(reg);
+      await savePushSubscription(sub);
+    }
+    return sub;
+  }
+
+  // Après connexion : si l'utilisateur avait activé les alertes sur ce navigateur, on rattache l'abonnement à son compte
+  async function ensurePushOwnership() {
+    try {
+      if (!sb || !state.user || !navigator.onLine || !isVapidConfigured()) return;
+      const sup = getNotifSupport();
+      if (!sup.ok || Notification.permission !== 'granted') return;
+      if (lsGet(pushOptInKey(state.user.id)) !== '1') return;
+      const reg = await getSwRegistration(4000);
+      if (!reg) return;
+      await subscribeAndSave(reg);
+    } catch (err) {
+      console.warn('Synchronisation de l\'abonnement Push impossible :', err);
+    }
+  }
+
+  // Déconnexion propre : supprimer la ligne du endpoint local puis se désabonner (jamais bloquant)
+  async function cleanupPushOnLogout() {
+    try { await closeLiveTimerNotification(); } catch (_e) { /* noop */ }
+    try {
+      await Promise.race([
+        (async () => {
+          const reg = await getSwRegistration(1500);
+          const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+          if (!sub) return;
+          if (sb && state.user && navigator.onLine) {
+            try {
+              await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint).eq('user_id', state.user.id);
+            } catch (_e) { /* noop */ }
+          }
+          try { await sub.unsubscribe(); } catch (_e) { /* noop */ }
+        })(),
+        new Promise((resolve) => setTimeout(resolve, 4000))
+      ]);
+    } catch (_e) { /* non bloquant */ }
+  }
+
+  function setPushResult(text, kind) {
+    const el = $('push-test-result');
+    if (!el) return;
+    el.textContent = text;
+    el.className = `${kind === 'error' ? 'form-error' : kind === 'warn' ? 'form-warn' : 'form-info'} small`;
+  }
+
+  function describePushError(err) {
+    const name = err && err.name;
+    const msg = String(err && err.message || err || '');
+    if (name === 'NotAllowedError') return 'Permission refusée ou bloquée par le navigateur.';
+    if (name === 'AbortError') return 'Le service Push du navigateur est injoignable (réseau, pare-feu, ou navigateur sans Push — ex. Brave : active « Utiliser Google Services pour la messagerie push »).';
+    if (name === 'InvalidStateError') return 'Abonnement Push incohérent : réessaie dans un instant.';
+    if (/relation .*push_subscriptions|schema cache|42P01|PGRST205/i.test(msg)) return 'Table push_subscriptions introuvable : exécute migration_push.sql dans Supabase.';
+    return msg || 'Erreur inconnue.';
+  }
+
+  async function refreshNotifSection() {
+    const box = $('push-status-box');
+    if (!box) return;
+    const sup = getNotifSupport();
+    $('push-ios-hint').classList.toggle('hidden', !sup.iosNeedsInstall);
+    const perm = sup.hasNotif ? Notification.permission : 'unsupported';
+    let localSub = null;
+    if (sup.ok && perm === 'granted') {
+      try {
+        const reg = await getSwRegistration(2000);
+        localSub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+      } catch (_e) { localSub = null; }
+    }
+    let msg;
+    if (!sup.secure) msg = '⚠️ Contexte non sécurisé : les notifications exigent HTTPS.';
+    else if (sup.iosNeedsInstall) msg = 'Notifications indisponibles tant que l\'app n\'est pas installée sur l\'écran d\'accueil.';
+    else if (!sup.hasSw || !sup.hasPush || !sup.hasNotif) msg = 'Ce navigateur ne gère pas les notifications push.';
+    else if (perm === 'denied') msg = '🚫 Permission refusée : autorise les notifications pour ce site dans les réglages du navigateur, puis rouvre cette fenêtre.';
+    else if (perm === 'default') msg = '🔕 Notifications non activées sur cet appareil.';
+    else msg = localSub ? '✅ Permission accordée · cet appareil est abonné aux alertes serveur.' : '✅ Permission accordée · cet appareil n\'est pas encore abonné aux alertes serveur.';
+    if (!isVapidConfigured()) msg += ' ⚠️ Clé VAPID publique non configurée : renseigne VAPID_PUBLIC_KEY en haut du script.';
+    box.textContent = msg;
+
+    $('btn-push-enable').disabled = !sup.ok || perm === 'denied';
+    $('btn-push-enable').textContent = localSub ? '🔄 Resynchroniser cet appareil' : '🔔 Activer les notifications';
+    $('btn-push-test').disabled = !sup.ok || perm !== 'granted' || !localSub;
+    await renderPushDevices(localSub);
+  }
+
+  async function renderPushDevices(localSub) {
+    const list = $('push-devices-list');
+    if (!list) return;
+    list.textContent = '';
+    const note = (t) => { const d = document.createElement('div'); d.className = 'xs muted'; d.textContent = t; list.appendChild(d); };
+    if (!sb || !state.user) { note('Connecte-toi pour voir les appareils.'); return; }
+    if (!navigator.onLine) { note('Liste indisponible hors-ligne.'); return; }
+    let rows = [];
+    try {
+      const { data, error } = await sb.from('push_subscriptions')
+        .select('id, endpoint, device_label, created_at')
+        .eq('user_id', state.user.id)
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      rows = data || [];
+    } catch (err) {
+      note(describePushError(err));
+      return;
+    }
+    if (rows.length === 0) { note('Aucun appareil abonné.'); return; }
+    for (const r of rows) {
+      const isThis = Boolean(localSub && localSub.endpoint === r.endpoint);
+      const row = document.createElement('div');
+      row.className = 'push-device-row';
+      const meta = document.createElement('div');
+      meta.className = 'push-device-meta';
+      const title = document.createElement('strong');
+      title.textContent = `${r.device_label || 'Appareil'}${isThis ? ' (cet appareil)' : ''}`;
+      const sub = document.createElement('span');
+      sub.className = 'xs muted';
+      sub.textContent = `Abonné le ${new Date(r.created_at).toLocaleDateString('fr-FR')}`;
+      meta.appendChild(title);
+      meta.appendChild(sub);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn-danger-soft btn-sm';
+      del.textContent = 'Supprimer';
+      del.addEventListener('click', async () => {
+        del.disabled = true;
+        try {
+          const { error } = await sb.from('push_subscriptions').delete().eq('id', r.id).eq('user_id', state.user.id);
+          if (error) throw error;
+          if (isThis && localSub) {
+            try { await localSub.unsubscribe(); } catch (_e) { /* noop */ }
+            lsRemove(pushOptInKey(state.user.id));
+          }
+          showToast('Appareil supprimé.', 'success');
+        } catch (err) {
+          showToast(describePushError(err), 'error');
+        }
+        refreshNotifSection();
+      });
+      row.appendChild(meta);
+      row.appendChild(del);
+      list.appendChild(row);
+    }
+  }
+
+  async function handleEnablePush() {
+    const btn = $('btn-push-enable');
+    const sup = getNotifSupport();
+    if (!sup.ok) { refreshNotifSection(); return; }
+    if (!isVapidConfigured()) { setPushResult('Clé VAPID publique non configurée : renseigne VAPID_PUBLIC_KEY en haut du script de index.html.', 'error'); return; }
+    if (!sb || !state.user) { setPushResult('Connecte-toi d\'abord.', 'warn'); return; }
+    if (!navigator.onLine) { setPushResult('Connexion internet requise pour activer les notifications.', 'warn'); return; }
+    btn.disabled = true;
+    try {
+      // requestPermission doit rester le premier await (geste utilisateur, exigé par iOS)
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (perm !== 'granted') {
+        setPushResult(perm === 'denied' ? 'Permission refusée. Autorise les notifications pour ce site dans les réglages du navigateur.' : 'Permission non accordée.', 'warn');
+        return;
+      }
+      const reg = await getSwRegistration(6000);
+      if (!reg) throw new Error('Service worker indisponible (sw.js absent, en erreur, ou page non servie en HTTPS). Recharge la page puis réessaie.');
+      await subscribeAndSave(reg);
+      lsSet(pushOptInKey(state.user.id), '1');
+      setPushResult('✅ Appareil abonné. Tu peux envoyer une notification test.', 'info');
+      liveNotifTick(true);
+    } catch (err) {
+      console.error('Activation Push :', err);
+      setPushResult(`❌ ${describePushError(err)}`, 'error');
+    } finally {
+      btn.disabled = false;
+      refreshNotifSection();
+    }
+  }
+
+  async function handlePushTest() {
+    const btn = $('btn-push-test');
+    if (!sb || !state.user) return;
+    if (!navigator.onLine) { setPushResult('Hors-ligne : impossible d\'envoyer le test.', 'warn'); return; }
+    const cfg = getActiveConfig();
+    if (!cfg) { setPushResult('Configuration Supabase introuvable.', 'error'); return; }
+    btn.disabled = true;
+    setPushResult('Envoi du test…', 'info');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const { data: sessData, error: sessErr } = await sb.auth.getSession();
+      const token = sessData && sessData.session && sessData.session.access_token;
+      if (sessErr || !token) throw new Error('Session expirée : reconnecte-toi.');
+      const res = await fetch(`${cfg.url}/functions/v1/${PUSH_FUNCTION_NAME}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: cfg.anonKey },
+        body: JSON.stringify({ test: true }),
+        signal: controller.signal
+      });
+      let json = null;
+      try { json = await res.json(); } catch (_e) { json = null; }
+      const lines = [`HTTP ${res.status}`];
+      if (json && json.ok) {
+        const details = Array.isArray(json.details) ? json.details : [];
+        lines.push(`Appareils notifiés : ${json.count}`);
+        for (const d of details) {
+          const shortId = String(d.id || '').slice(0, 8);
+          lines.push(d.status === 'envoye' ? `✅ ${shortId}… : envoyé` : `❌ ${shortId}… : erreur ${d.code || ''} ${d.msg || ''}`.trim());
+        }
+        if (details.length === 0) lines.push('Aucun abonnement enregistré pour ce compte : active d\'abord les notifications.');
+        setPushResult(lines.join('\n'), json.count > 0 ? 'info' : 'warn');
+      } else {
+        lines.push((json && (json.error || json.message)) || 'Réponse inattendue de la fonction.');
+        setPushResult(lines.join('\n'), 'error');
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') setPushResult('❌ Délai dépassé (20 s) : la fonction ne répond pas.', 'error');
+      else if (/failed to fetch|networkerror|load failed/i.test(String(err && err.message || ''))) setPushResult('❌ Failed to fetch : fonction « ' + PUSH_FUNCTION_NAME + ' » non déployée, nom incorrect, ou réponse sans en-têtes CORS.', 'error');
+      else setPushResult(`❌ ${describePushError(err)}`, 'error');
+    } finally {
+      clearTimeout(timer);
+      btn.disabled = false;
+    }
+  }
+
+  function fillNotifPrefsForm(p) {
+    $('prof-timer-alert').checked = p.timer_alert_enabled !== false;
+    $('prof-daily-enabled').checked = p.daily_reminder_enabled !== false;
+    $('prof-weekly-enabled').checked = p.weekly_summary_enabled !== false;
+    $('prof-live-enabled').checked = p.live_timer_notif_enabled !== false;
+    $('prof-daily-hour').value = String(clampInt(p.daily_reminder_hour, 0, 23, 20));
+  }
+
+  function readNotifPrefsForm(profile) {
+    profile.timer_alert_enabled = Boolean($('prof-timer-alert').checked);
+    profile.daily_reminder_enabled = Boolean($('prof-daily-enabled').checked);
+    profile.weekly_summary_enabled = Boolean($('prof-weekly-enabled').checked);
+    profile.live_timer_notif_enabled = Boolean($('prof-live-enabled').checked);
+    profile.daily_reminder_hour = clampInt($('prof-daily-hour').value, 0, 23, 20);
+    profile.notify_timezone = safeTimeZone(profile.notify_timezone);
+  }
+
+  function bindNotificationEvents() {
+    $('btn-push-enable').addEventListener('click', handleEnablePush);
+    $('btn-push-test').addEventListener('click', handlePushTest);
+    $('btn-live-notif-show').addEventListener('click', () => {
+      setLiveDismissed(null);
+      liveNotifTick(true);
+    });
+  }
+
+  /* ---- Notification locale du minuteur ---- */
+  function liveDismissKey(uid) { return `chronorevision_v5_live_notif_dismissed_${uid}`; }
+
+  function loadLiveDismissed() {
+    if (!state.user) { liveNotifDismissedFor = null; liveNotifDismissedUid = null; return; }
+    if (liveNotifDismissedUid === state.user.id) return;
+    liveNotifDismissedUid = state.user.id;
+    const v = Number(lsGet(liveDismissKey(state.user.id)));
+    liveNotifDismissedFor = Number.isFinite(v) && v > 0 ? v : null;
+  }
+
+  function setLiveDismissed(val) {
+    liveNotifDismissedFor = val || null;
+    if (!state.user) return;
+    if (val) lsSet(liveDismissKey(state.user.id), String(val));
+    else lsRemove(liveDismissKey(state.user.id));
+  }
+
+  function liveNotifEnabled() {
+    return Boolean(state.user && state.profile && state.profile.live_timer_notif_enabled !== false
+      && 'Notification' in window && 'serviceWorker' in navigator && Notification.permission === 'granted');
+  }
+
+  function buildLiveNotifBody() {
+    const t = state.timer;
+    const clock = formatClockMs(getTimerElapsedMs());
+    const subjId = ($('timer-subject') && $('timer-subject').value) || t.subjectId;
+    const subj = getSubjectMap().get(subjId);
+    const name = subj ? subj.name : 'Révision';
+    return t.running ? `⏱️ ${clock} · ${name}` : `⏸ En pause · ${clock} · ${name}`;
+  }
+
+  // Appelée par updateTimerDisplay : immédiate à chaque changement d'état, puis toutes les 15 s
+  function liveNotifTick(force) {
+    try {
+      const btn = $('btn-live-notif-show');
+      if (!state.user || !state.profile) {
+        if (btn) btn.classList.add('hidden');
+        if (liveNotifSig !== 'nouser') { liveNotifSig = 'nouser'; closeLiveTimerNotification(); }
+        return;
+      }
+      loadLiveDismissed();
+      const t = state.timer;
+      const elapsed = getTimerElapsedMs();
+      const active = Boolean(t.running) || elapsed >= 1000;
+      if (!active && liveNotifDismissedFor !== null) setLiveDismissed(null);
+      // Nouvelle reprise (startedAt différent) : la notification peut réapparaître
+      if (t.running && liveNotifDismissedFor !== null && t.startedAt !== liveNotifDismissedFor) setLiveDismissed(null);
+
+      const enabled = liveNotifEnabled();
+      const hidden = liveNotifDismissedFor !== null;
+      const wantShow = active && enabled && !hidden;
+      if (btn) btn.classList.toggle('hidden', !(active && enabled && hidden));
+
+      const subjId = ($('timer-subject') && $('timer-subject').value) || t.subjectId || '';
+      const sig = [state.user.id, wantShow ? 1 : 0, t.running ? 1 : 0, t.startedAt || 0, subjId, t.running ? 0 : Math.floor((t.elapsedMs || 0) / 1000)].join('|');
+      const now = Date.now();
+      const changed = sig !== liveNotifSig;
+      const periodic = wantShow && t.running && (now - liveNotifLastAt >= LIVE_NOTIF_REFRESH_MS);
+      if (!changed && !force && !periodic) return;
+
+      liveNotifSig = sig;
+      if (wantShow) {
+        liveNotifLastAt = now;
+        showLiveTimerNotification();
+      } else if (liveNotifShown || changed) {
+        closeLiveTimerNotification();
+      }
+    } catch (err) {
+      console.warn('Notification du minuteur :', err);
+    }
+  }
+
+  async function showLiveTimerNotification() {
+    if (liveNotifBusy) { liveNotifPending = true; return; }
+    liveNotifBusy = true;
+    try {
+      do {
+        liveNotifPending = false;
+        const stillActive = () => Boolean(state.user) && (state.timer.running || getTimerElapsedMs() >= 1000);
+        if (!liveNotifEnabled() || !stillActive() || liveNotifDismissedFor !== null) break;
+        const reg = await getSwRegistration(2500);
+        if (!reg || typeof reg.showNotification !== 'function') break;
+        liveNotifIgnoreUntil = Date.now() + 1500; // ignore l'éventuel écho « close » du remplacement
+        await reg.showNotification('ChronoRévision', {
+          body: buildLiveNotifBody(),
+          tag: LIVE_NOTIF_TAG,
+          silent: true,
+          renotify: false,
+          requireInteraction: false,
+          icon: './icon-192.png',
+          badge: './icon-192.png',
+          data: { url: './', kind: 'live-timer' }
+        });
+        liveNotifShown = true;
+        if (!stillActive()) { await closeLiveTimerNotification(); break; }
+      } while (liveNotifPending);
+    } catch (err) {
+      console.warn('Affichage de la notification du minuteur impossible :', err);
+    } finally {
+      liveNotifBusy = false;
+    }
+  }
+
+  async function closeLiveTimerNotification() {
+    liveNotifShown = false;
+    try {
+      liveNotifIgnoreUntil = Date.now() + 1500;
+      const reg = await getSwRegistration(1500);
+      if (!reg || typeof reg.getNotifications !== 'function') return;
+      const list = await reg.getNotifications({ tag: LIVE_NOTIF_TAG });
+      list.forEach((n) => n.close());
+    } catch (_e) { /* noop */ }
+  }
+
+  // Le SW signale un balayage / une suppression de la notification du minuteur
+  function bindLiveNotifMessages() {
+    if (liveNotifMsgBound || !('serviceWorker' in navigator)) return;
+    liveNotifMsgBound = true;
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (!event.data || event.data.type !== 'LIVE_TIMER_NOTIF_DISMISSED') return;
+      if (Date.now() < liveNotifIgnoreUntil || !state.user) return;
+      liveNotifShown = false;
+      const t = state.timer;
+      if (t.running && t.startedAt) setLiveDismissed(t.startedAt);
+      else if (getTimerElapsedMs() >= 1000) setLiveDismissed(t.lastStoppedAt || Date.now());
+      liveNotifTick(false);
+    });
+  }
+
+  const APP_VERSION = '5.9';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
@@ -5635,6 +6233,7 @@ let openModalStack = [];
 
     if ('serviceWorker' in navigator) {
       const hadController = Boolean(navigator.serviceWorker.controller);
+      bindLiveNotifMessages();
 
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloadingForUpdate) {
@@ -6003,11 +6602,13 @@ let openModalStack = [];
 
     // Modale Profil
     $('btn-open-profile').addEventListener('click', openProfileModal);
+    bindNotificationEvents();
     $('btn-save-profile').addEventListener('click', () => {
       state.profile.display_name = $('prof-name').value.trim() || 'Étudiant';
       state.profile.avatar = state.profileAvatarPick;
       state.profile.accent_color = state.profileAccentPick;
       state.profile.use_periods = Boolean($('prof-use-periods').checked);
+      readNotifPrefsForm(state.profile);
       if (!state.profile.use_periods) {
         state.dashPeriodFilter = 'all';
         state.subjPeriodFilter = 'all';
@@ -6017,6 +6618,7 @@ let openModalStack = [];
       enqueueOp('profiles', 'upsert', state.profile.id, state.profile);
       applyThemeAndAccent();
       renderAll();
+      liveNotifTick(true);
       showToast('Préférences enregistrées ✓', 'success');
     });
 
