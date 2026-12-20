@@ -181,6 +181,7 @@
     .xs { font-size: 0.76rem; }
     .fw-600 { font-weight: 600; }
     .fw-700 { font-weight: 700; }
+    .fw-800 { font-weight: 800; }
 
     /* ---------- Buttons ---------- */
     .btn {
@@ -2391,7 +2392,6 @@
   let isPushingTimer = false;
   let timerColumnMissing = false;
   let liveNotifSig = '';
-  let liveNotifLastAt = 0;
   let liveNotifBusy = false;
   let liveNotifPending = false;
   let liveNotifShown = false;
@@ -2409,6 +2409,7 @@
     sessions: [],
     queue: [],
     lastSyncedAt: null,
+    lastPullIso: null, // début de la dernière lecture serveur réussie (base du pull incrémental)
     activeTab: 'timer',
     dashPeriod: 'week',
     chartGroup: 'subject', // 'subject' | 'pole' | 'semester' | 'period'
@@ -2589,7 +2590,8 @@
   // CSV RFC 4180 + protection injection de formules Excel + BOM UTF-8
   function csvCell(val) {
     let s = String(val ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    // Protection injection de formules (les nombres, y compris négatifs, restent intacts)
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = "'" + s;
     if (/[;"\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
@@ -2700,13 +2702,13 @@
   }
 
 let openModalStack = [];
-  let activeModalReturnFocus = null;
+  const modalReturnFocus = new Map();
   let confirmCancelResolver = null;
 
   function openModal(id) {
     const el = $(id);
     if (!el) return;
-    activeModalReturnFocus = document.activeElement;
+    if (!modalReturnFocus.has(id)) modalReturnFocus.set(id, document.activeElement);
     openModalStack = openModalStack.filter((mid) => mid !== id);
     openModalStack.push(id);
     openModalStack.forEach((mid, i) => {
@@ -2729,10 +2731,9 @@ let openModalStack = [];
       confirmCancelResolver = null;
       fn('cancel');
     }
-    if (activeModalReturnFocus && typeof activeModalReturnFocus.focus === 'function') {
-      activeModalReturnFocus.focus();
-      activeModalReturnFocus = null;
-    }
+    const returnTo = modalReturnFocus.get(id);
+    modalReturnFocus.delete(id);
+    if (returnTo && typeof returnTo.focus === 'function') returnTo.focus();
   }
 
   function showConfirm({ title = 'Confirmation', message, okLabel = 'Confirmer', okDanger = false, cancelLabel = 'Annuler', altLabel = null }) {
@@ -2814,6 +2815,7 @@ let openModalStack = [];
       subjects: state.subjects,
       sessions: state.sessions,
       lastSyncedAt: state.lastSyncedAt,
+      lastPullIso: state.lastPullIso,
       needsFullPull: Boolean(state.needsFullPull)
     };
     lsSet(cacheKey(state.user.id), JSON.stringify(payload));
@@ -2826,12 +2828,14 @@ let openModalStack = [];
       state.subjects = Array.isArray(raw.subjects) ? raw.subjects : [];
       state.sessions = Array.isArray(raw.sessions) ? raw.sessions : [];
       state.lastSyncedAt = raw.lastSyncedAt || null;
+      state.lastPullIso = raw.lastPullIso || null;
       state.needsFullPull = Boolean(raw.needsFullPull);
     } else {
       state.profile = defaultProfile(uid);
       state.subjects = [];
       state.sessions = [];
       state.lastSyncedAt = null;
+      state.lastPullIso = null;
       state.needsFullPull = false;
     }
     const q = safeJsonParse(lsGet(queueKey(uid)), []);
@@ -2885,6 +2889,7 @@ let openModalStack = [];
       if (idx >= 0) {
         state.queue[idx].payload = Object.assign({}, state.queue[idx].payload, payload);
         state.queue[idx].ts = now;
+        state.queue[idx].rev = (state.queue[idx].rev || 0) + 1;
         if (blockedQueueOp && blockedQueueOp.key === getQueueOpKey(state.queue[idx])) {
           blockedQueueOp = null;
         }
@@ -3010,6 +3015,7 @@ let openModalStack = [];
       semester,
       period,
       archived_at: s.archived_at || null,
+      ...(isValidIso(s.created_at) ? { created_at: s.created_at } : {}),
       updated_at: new Date().toISOString()
     };
   }
@@ -3027,8 +3033,13 @@ let openModalStack = [];
       start_time: s.start_time && /^\d{2}:\d{2}$/.test(s.start_time) ? s.start_time : null,
       end_time: s.end_time && /^\d{2}:\d{2}$/.test(s.end_time) ? s.end_time : null,
       notes: String(s.notes || '').slice(0, 2000),
+      ...(isValidIso(s.created_at) ? { created_at: s.created_at } : {}),
       updated_at: new Date().toISOString()
     };
+  }
+
+  function isValidIso(v) {
+    return typeof v === 'string' && Number.isFinite(Date.parse(v));
   }
 
   function clampInt(val, min, max, fallback) {
@@ -3063,6 +3074,12 @@ let openModalStack = [];
         }
         const op = state.queue[0];
         const opKey = getQueueOpKey(op);
+        const sentRev = op.rev || 0;
+        // L'opération en tête est-elle toujours celle qu'on vient d'envoyer ?
+        const stillHead = () => {
+          const h = state.queue[0];
+          return Boolean(h) && (h === op || getQueueOpKey(h) === opKey);
+        };
         let error = null;
 
         try {
@@ -3099,7 +3116,7 @@ let openModalStack = [];
           const msg = error.message || 'Erreur inconnue';
           // Si FK manquante sur session (matière déjà supprimée ailleurs), écarter proprement
           if (error.code === '23503' && op.table === 'sessions') {
-            state.queue.shift();
+            if (stillHead()) state.queue.shift();
             if (blockedQueueOp && blockedQueueOp.key === opKey) blockedQueueOp = null;
             saveQueue();
             continue;
@@ -3126,7 +3143,11 @@ let openModalStack = [];
         }
 
         if (blockedQueueOp && blockedQueueOp.key === opKey) blockedQueueOp = null;
-        state.queue.shift();
+        // On ne retire l'opération que si elle n'a pas été modifiée (rev) ni remplacée pendant l'envoi.
+        // Sinon la boucle renverra la version à jour (ou la suppression qui l'a remplacée).
+        if (stillHead() && (state.queue[0].rev || 0) === sentRev) {
+          state.queue.shift();
+        }
         saveQueue();
       }
 
@@ -3188,18 +3209,29 @@ let openModalStack = [];
     }
   }
 
+  // Le delta repart du début de la dernière LECTURE serveur (et non du plus grand updated_at local
+  // ni de lastSyncedAt, qui avance aussi à l'envoi ou à un évènement Realtime) − marge de 5 min.
   function computeDeltaSinceIso() {
-    let maxUpdatedMs = 0;
-    const allRows = [state.profile, ...state.subjects, ...state.sessions];
-    for (const r of allRows) {
-      const t = Date.parse(r?.updated_at || '');
-      if (Number.isFinite(t) && t > maxUpdatedMs) maxUpdatedMs = t;
+    const base = Date.parse(state.lastPullIso || '');
+    if (!Number.isFinite(base)) return null;
+    return new Date(Math.max(0, base - 5 * 60000)).toISOString();
+  }
+
+  // Liste tous les id présents côté serveur (pour détecter les suppressions faites ailleurs)
+  async function fetchServerIds(table, uid) {
+    const ids = new Set();
+    const size = 1000;
+    let from = 0;
+    while (true) {
+      const { data, error } = await sb.from(table).select('id').eq('user_id', uid)
+        .order('id', { ascending: true }).range(from, from + size - 1);
+      if (error) throw error;
+      const rows = data || [];
+      rows.forEach((r) => ids.add(r.id));
+      if (rows.length < size) break;
+      from += size;
     }
-    const lastSyncMs = Date.parse(state.lastSyncedAt || '');
-    const baseMs = maxUpdatedMs > 0
-      ? Math.min(Date.now(), maxUpdatedMs)
-      : (Number.isFinite(lastSyncMs) ? lastSyncMs : Date.now());
-    return new Date(Math.max(0, baseMs - 120000)).toISOString();
+    return ids;
   }
 
   async function pullFromServer(silent = true, options = {}) {
@@ -3223,11 +3255,12 @@ let openModalStack = [];
       }
 
       const uid = state.user.id;
-      const useDelta = !forceFull
+      const sinceIso = (!forceFull
         && lastFullPullAt > 0
-        && (now - lastFullPullAt < FULL_SYNC_INTERVAL_MS)
-        && Boolean(state.lastSyncedAt);
-      const sinceIso = useDelta ? computeDeltaSinceIso() : null;
+        && (now - lastFullPullAt < FULL_SYNC_INTERVAL_MS))
+        ? computeDeltaSinceIso()
+        : null;
+      const useDelta = Boolean(sinceIso);
 
       let subjQuery = sb.from('subjects').select('*').eq('user_id', uid).order('created_at', { ascending: true });
       if (useDelta) subjQuery = subjQuery.gte('updated_at', sinceIso);
@@ -3250,6 +3283,7 @@ let openModalStack = [];
           .select('*')
           .eq('user_id', uid)
           .order('session_date', { ascending: false })
+          .order('id', { ascending: true })
           .range(from, from + pageSize - 1);
         if (useDelta) sQuery = sQuery.gte('updated_at', sinceIso);
         const sRes = await sQuery;
@@ -3258,6 +3292,15 @@ let openModalStack = [];
         fetchedSessions.push(...rows);
         if (rows.length < pageSize) break;
         from += pageSize;
+      }
+
+      // Pull incrémental : récupérer aussi la liste des id serveur pour repérer les suppressions distantes
+      let serverSubjIds = null;
+      let serverSessIds = null;
+      const pendingBefore = new Set(state.queue.map((o) => `${o.table}:${o.id}`));
+      if (useDelta) {
+        serverSubjIds = await fetchServerIds('subjects', uid);
+        serverSessIds = await fetchServerIds('sessions', uid);
       }
 
       // Créer le profil s'il n'existe pas encore (cas rare)
@@ -3291,6 +3334,18 @@ let openModalStack = [];
         } else if (op.table === 'sessions') {
           if (op.action === 'upsert') sessMap.set(op.id, op.payload);
           else if (op.action === 'delete') sessMap.delete(op.id);
+        }
+      }
+
+      if (useDelta && serverSubjIds && serverSessIds) {
+        const protectedKeys = new Set(pendingBefore);
+        for (const o of pendingOps) protectedKeys.add(`${o.table}:${o.id}`);
+        const isFresh = (r) => Date.parse((r && (r.updated_at || r.created_at)) || '') > now - 120000;
+        for (const [id, r] of Array.from(subjMap.entries())) {
+          if (!serverSubjIds.has(id) && !protectedKeys.has(`subjects:${id}`) && !isFresh(r)) subjMap.delete(id);
+        }
+        for (const [id, r] of Array.from(sessMap.entries())) {
+          if (!serverSessIds.has(id) && !protectedKeys.has(`sessions:${id}`) && !isFresh(r)) sessMap.delete(id);
         }
       }
 
@@ -3338,6 +3393,7 @@ let openModalStack = [];
       state.subjects = Array.from(subjMap.values());
       state.sessions = Array.from(sessMap.values());
       state.lastSyncedAt = new Date(completedAt).toISOString();
+      state.lastPullIso = new Date(now).toISOString();
       lsSet('chronorevision_v5_theme', state.profile.theme === 'dark' ? 'dark' : 'light');
       saveLocalCache();
 
@@ -4014,6 +4070,18 @@ let openModalStack = [];
       showToast('Choisis d\'abord une matière.', 'warning');
       return false;
     }
+    // La matière prévue pour ce chrono a disparu (archivée/supprimée) : ne pas changer de matière en silence
+    const intendedId = state.timer.subjectId;
+    if (intendedId && intendedId !== subjectId && elapsedMs >= 1000) {
+      const nm = getSubjectMap().get(subjectId)?.name || 'la matière sélectionnée';
+      const resSubj = await showConfirm({
+        title: 'Matière différente',
+        message: `La matière choisie pour ce chrono n'est plus disponible (archivée ou supprimée). Enregistrer la session sous « ${nm} » ?`,
+        okLabel: 'Enregistrer',
+        cancelLabel: 'Annuler'
+      });
+      if (resSubj !== 'ok') return false;
+    }
     if (elapsedMs < 30000) {
       const res = await showConfirm({
         title: 'Session très courte',
@@ -4031,14 +4099,16 @@ let openModalStack = [];
     const startDate = state.timer.firstStartedAt
       ? new Date(state.timer.firstStartedAt)
       : new Date(endDate.getTime() - durationMinutes * 60000);
-    const startTime = formatHHMM(startDate);
-    const endTime = formatHHMM(endDate);
+    // Session à cheval sur minuit : on n'enregistre pas de plage horaire incohérente
+    const crossesMidnight = toLocalDateKey(startDate) !== toLocalDateKey(endDate);
+    const startTime = crossesMidnight ? null : formatHHMM(startDate);
+    const endTime = crossesMidnight ? null : formatHHMM(endDate);
 
     const newSession = {
       id: generateUUID(),
       user_id: state.user.id,
       subject_id: subjectId,
-      session_date: toLocalDateKey(now),
+      session_date: toLocalDateKey(endDate),
       duration_minutes: durationMinutes,
       work_type: WORK_TYPES.includes($('timer-work-type').value) ? $('timer-work-type').value : 'Cours',
       chapter: $('timer-chapter').value.trim(),
@@ -4187,7 +4257,7 @@ let openModalStack = [];
       if (m > topMin) { topMin = m; topSubj = subjMap.get(sid); }
     }
 
-    const streak = computeStreakDays(activeSessions);
+    const streak = computeStreakDays(allActiveSessions); // série globale, indépendante du filtre
 
     $('kpi-today').textContent = formatDuration(todayMin);
     $('kpi-today-sub').textContent = `${todaySessions.length} ${todaySessions.length <= 1 ? 'session' : 'sessions'}`;
@@ -5149,7 +5219,7 @@ let openModalStack = [];
     const subj = state.subjects.find((s) => s.id === subjectId);
     if (!subj) return;
     const sess = getSessionsForSubject(subjectId);
-    const slug = subj.name.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'matiere';
+    const slug = subj.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'matiere';
     const stamp = toLocalDateKey();
 
     if (format === 'csv') {
@@ -5392,6 +5462,9 @@ let openModalStack = [];
     }
 
     const existingSessIds = new Set(state.sessions.map((s) => s.id));
+    const sessSig = (subjId, date, dur, start, chap) => [subjId, date, dur, start || '', String(chap || '').trim()].join('|');
+    const existingSigs = new Set(state.sessions.map((s) => sessSig(s.subject_id, s.session_date, s.duration_minutes, s.start_time, s.chapter)));
+    let skippedSess = 0;
     for (const rses of rawSessions) {
       const oldSubjKey = String(rses.subject_id ?? rses.subjectId ?? '');
       const mappedSubjId = idMap.get(oldSubjKey) || (state.subjects.some((s) => s.id === oldSubjKey) ? oldSubjKey : null);
@@ -5399,8 +5472,20 @@ let openModalStack = [];
 
       const rawDate = String(rses.session_date || rses.date || '').slice(0, 10);
       const sessionDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : toLocalDateKey();
-      const dur = Math.max(1, Math.round(Number(rses.duration_minutes ?? rses.duration ?? 0)));
+      const dur = Math.round(Number(rses.duration_minutes ?? rses.duration ?? 0));
       if (!Number.isFinite(dur) || dur <= 0) continue;
+
+      const rawStart = String(rses.start_time || rses.startTime || '');
+      const rawEnd = String(rses.end_time || rses.endTime || '');
+      const stTime = /^\d{2}:\d{2}$/.test(rawStart) ? rawStart : null;
+      const enTime = /^\d{2}:\d{2}$/.test(rawEnd) ? rawEnd : null;
+      const chap = String(rses.chapter || rses.topic || '').slice(0, 160);
+      // Déjà présente (même id, ou même matière/date/durée/début/chapitre) : on ne la réimporte pas
+      if ((isValidUUID(rses.id) && existingSessIds.has(rses.id))
+        || existingSigs.has(sessSig(mappedSubjId, sessionDate, dur, stTime, chap))) {
+        skippedSess++;
+        continue;
+      }
 
       const newId = isValidUUID(rses.id) && !existingSessIds.has(rses.id) ? rses.id : generateUUID();
       const sess = {
@@ -5412,8 +5497,8 @@ let openModalStack = [];
         work_type: WORK_TYPES.includes(rses.work_type || rses.workType) ? (rses.work_type || rses.workType) : 'Cours',
         chapter: String(rses.chapter || rses.topic || '').slice(0, 160),
         source: SOURCES.includes(rses.source) ? rses.source : 'manual',
-        start_time: rses.start_time || rses.startTime || null,
-        end_time: rses.end_time || rses.endTime || null,
+        start_time: stTime,
+        end_time: enTime,
         notes: String(rses.notes || '').slice(0, 2000),
         created_at: rses.created_at || nowIso,
         updated_at: nowIso
@@ -5432,7 +5517,8 @@ let openModalStack = [];
     saveLocalCache();
     decidePostAuthScreen();
     renderAll();
-    showToast(`Import réussi : ${addedSubj} matière(s) et ${addedSess} session(s) ajoutées ✓`, 'success');
+    showToast(`Import réussi : ${addedSubj} matière(s) et ${addedSess} session(s) ajoutées`
+      + (skippedSess > 0 ? ` · ${skippedSess} doublon(s) ignoré(s)` : '') + ' ✓', 'success');
   }
 
   function openLegacyModal() {
@@ -5508,6 +5594,16 @@ let openModalStack = [];
       }
     }
 
+    // Laisser finir les envois en cours (ex. session qu'on vient d'enregistrer) avant de tester la file
+    if (navigator.onLine && sb) {
+      const t0 = Date.now();
+      while ((isFlushing || isPushingTimer) && Date.now() - t0 < 5000) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      try { if (state.timer.dirty) await pushActiveTimerToServer(); } catch (_e) { /* noop */ }
+      try { if (state.queue.length > 0) await flushQueue(); } catch (_e) { /* noop */ }
+    }
+
     if (state.queue.length > 0) {
       const choice = await showConfirm({
         title: 'Modifications non synchronisées',
@@ -5522,7 +5618,13 @@ let openModalStack = [];
     await cleanupPushOnLogout();
     unsubscribeRealtime();
     if (sb) {
-      try { await sb.auth.signOut(); } catch (_e) { /* noop */ }
+      // Hors-ligne, signOut() global échoue sans effacer la session locale : on force la déconnexion locale
+      try {
+        const { error: soErr } = await sb.auth.signOut();
+        if (soErr) await sb.auth.signOut({ scope: 'local' });
+      } catch (_e) {
+        try { await sb.auth.signOut({ scope: 'local' }); } catch (_e2) { /* noop */ }
+      }
     }
     lsRemove(LAST_USER_KEY);
     lastPullAt = 0;
@@ -6068,7 +6170,6 @@ let openModalStack = [];
 
       const subjId = ($('timer-subject') && $('timer-subject').value) || t.subjectId || '';
       const sig = [state.user.id, wantShow ? 1 : 0, t.running ? 1 : 0, t.startedAt || 0, subjId, t.running ? 0 : Math.floor((t.elapsedMs || 0) / 1000)].join('|');
-      const now = Date.now();
       const changed = sig !== liveNotifSig;
       const bucket = Math.floor(elapsed / LIVE_NOTIF_REFRESH_MS);
       const periodic = wantShow && t.running && bucket !== liveNotifLastBucket;
@@ -6076,7 +6177,6 @@ let openModalStack = [];
 
       liveNotifSig = sig;
       if (wantShow) {
-        liveNotifLastAt = now;
         liveNotifLastBucket = bucket;
         showLiveTimerNotification();
       } else if (liveNotifShown || changed) {
@@ -6144,13 +6244,19 @@ let openModalStack = [];
     });
   }
 
-  const APP_VERSION = '5.9.1';
+  const APP_VERSION = '5.9.2';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
   let lastUpdateCheckAt = 0;
   let updateDismissed = false;
   let reloadingForUpdate = false;
+  let reloadedOnce = false;
+  function reloadOnce() {
+    if (reloadedOnce) return;
+    reloadedOnce = true;
+    window.location.reload();
+  }
 
   function showUpdateBanner() {
     if (updateDismissed) return;
@@ -6168,6 +6274,7 @@ let openModalStack = [];
       btn.disabled = true;
       btn.textContent = 'Actualisation…';
     }
+    reloadingForUpdate = true; // évite la boîte « Quitter le site ? » pendant le rechargement voulu
     if (state.user && state.timer.running) {
       persistTimerState();
     }
@@ -6177,22 +6284,17 @@ let openModalStack = [];
         await Promise.all(names.map(async (name) => {
           const cache = await caches.open(name);
           const keys = await cache.keys();
-          await Promise.all(keys.map((req) => {
-            const url = new URL(req.url);
-            if (url.origin === location.origin && (url.pathname.endsWith('/') || url.pathname.endsWith('/index.html') || url.search.includes('vcheck='))) {
-              return cache.delete(req);
-            }
-            return Promise.resolve();
-          }));
+          await Promise.all(keys.filter((req) => req.url.includes('vcheck=')).map((req) => cache.delete(req)));
         }));
       } catch (_e) { /* noop */ }
     }
+    // Les navigations sont « network-first » dans le SW : on ne vide plus le cache du shell
+    // (sinon une coupure réseau pendant le rechargement afficherait la page « hors-ligne »).
     if (waitingSw) {
-      reloadingForUpdate = true;
       waitingSw.postMessage({ type: 'SKIP_WAITING' });
-      setTimeout(() => { window.location.reload(); }, 700);
+      setTimeout(reloadOnce, 2500); // filet de sécurité si « controllerchange » n'arrive pas
     } else {
-      window.location.reload();
+      reloadOnce();
     }
   }
 
@@ -6265,7 +6367,7 @@ let openModalStack = [];
 
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloadingForUpdate) {
-          window.location.reload();
+          reloadOnce();
         } else if (hadController) {
           showUpdateBanner();
         }
@@ -6537,10 +6639,10 @@ let openModalStack = [];
     // Historique
     $('btn-add-session').addEventListener('click', () => openSessionModal(null));
     $('btn-empty-add-session').addEventListener('click', () => openSessionModal(null));
-    ['filter-period', 'filter-semester', 'filter-subject', 'filter-work', 'filter-source', 'filter-search'].forEach((id) => {
-      $(id).addEventListener('input', renderHistory);
+    ['filter-period', 'filter-semester', 'filter-subject', 'filter-work', 'filter-source'].forEach((id) => {
       $(id).addEventListener('change', renderHistory);
     });
+    $('filter-search').addEventListener('input', renderHistory);
 
     const handleHistoryAction = async (e) => {
       const btn = e.target.closest('[data-action]');
@@ -6775,7 +6877,7 @@ let openModalStack = [];
       }
     });
     window.addEventListener('beforeunload', (e) => {
-      if (state.timer.running) {
+      if (state.timer.running && !reloadingForUpdate) {
         persistTimerState();
         e.preventDefault();
         e.returnValue = '';
