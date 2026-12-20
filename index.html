@@ -2260,6 +2260,8 @@
       pomoPhase: 'focus', // 'focus' | 'short' | 'long'
       running: false,
       startedAt: null,
+      firstStartedAt: null,
+      lastStoppedAt: null,
       elapsedMs: 0,
       completedAlerted: false
     }
@@ -3210,6 +3212,8 @@ let openModalStack = [];
     state.timer.running = Boolean(saved.running);
     state.timer.startedAt = Number(saved.startedAt) || null;
     state.timer.elapsedMs = Math.max(0, Number(saved.elapsedMs) || 0);
+    state.timer.firstStartedAt = Number(saved.firstStartedAt) || (state.timer.startedAt ? state.timer.startedAt - state.timer.elapsedMs : null);
+    state.timer.lastStoppedAt = Number(saved.lastStoppedAt) || null;
     state.timer.completedAlerted = Boolean(saved.completedAlerted);
 
     renderTimerMeta();
@@ -3381,11 +3385,13 @@ let openModalStack = [];
     const durationMinutes = Math.max(1, minutes || 1);
     const isPomo = state.timer.mode === 'pomodoro';
     const now = new Date();
-    const endTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const startDate = new Date(now.getTime() - durationMinutes * 60000);
-    const startTime = toLocalDateKey(startDate) === toLocalDateKey(now)
-      ? `${String(startDate.getHours()).padStart(2, '0')}:${String(startDate.getMinutes()).padStart(2, '0')}`
-      : null;
+    const formatHHMM = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const endDate = state.timer.running ? now : (state.timer.lastStoppedAt ? new Date(state.timer.lastStoppedAt) : now);
+    const startDate = state.timer.firstStartedAt
+      ? new Date(state.timer.firstStartedAt)
+      : new Date(endDate.getTime() - durationMinutes * 60000);
+    const startTime = formatHHMM(startDate);
+    const endTime = formatHHMM(endDate);
 
     const newSession = {
       id: generateUUID(),
@@ -3397,7 +3403,7 @@ let openModalStack = [];
       chapter: $('timer-chapter').value.trim(),
       source: isPomo ? 'pomodoro' : 'chrono',
       start_time: startTime,
-      end_time: startTime ? endTime : null,
+      end_time: endTime,
       notes: $('timer-notes').value.trim(),
       created_at: now.toISOString(),
       updated_at: now.toISOString()
@@ -3419,6 +3425,8 @@ let openModalStack = [];
   function resetTimerInternal() {
     state.timer.running = false;
     state.timer.startedAt = null;
+    state.timer.firstStartedAt = null;
+    state.timer.lastStoppedAt = null;
     state.timer.elapsedMs = 0;
     state.timer.completedAlerted = false;
     syncTimerLoop();
@@ -3978,7 +3986,7 @@ let openModalStack = [];
       $('sess-date').value = s.session_date;
       $('sess-chapter').value = s.chapter || '';
       $('sess-notes').value = s.notes || '';
-      if (s.start_time && s.end_time) {
+      if (s.start_time && s.end_time && computeRangeMinutes(s.start_time, s.end_time) === s.duration_minutes) {
         setSessionInputMode('range');
         $('sess-start').value = s.start_time;
         $('sess-end').value = s.end_time;
@@ -4063,15 +4071,17 @@ let openModalStack = [];
     if (state.editingSessionId) {
       const idx = state.sessions.findIndex((s) => s.id === state.editingSessionId);
       if (idx < 0) return;
-      const updated = Object.assign({}, state.sessions[idx], {
+      const prev = state.sessions[idx];
+      const keepRange = state.sessionInputMode === 'duration' && durationMinutes === prev.duration_minutes;
+      const updated = Object.assign({}, prev, {
         subject_id: subjectId,
         work_type: workType,
         session_date: dateKey,
         duration_minutes: durationMinutes,
         chapter: $('sess-chapter').value.trim(),
         notes: $('sess-notes').value.trim(),
-        start_time: startTime,
-        end_time: endTime,
+        start_time: keepRange ? prev.start_time : startTime,
+        end_time: keepRange ? prev.end_time : endTime,
         updated_at: nowIso
       });
       state.sessions[idx] = updated;
@@ -4706,7 +4716,7 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.1';
+  const APP_VERSION = '5.2';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
@@ -4996,8 +5006,11 @@ let openModalStack = [];
         showToast('Crée ou choisis d\'abord une matière.', 'warning');
         return;
       }
+      const nowMs = Date.now();
+      if (!state.timer.firstStartedAt) state.timer.firstStartedAt = nowMs;
       state.timer.running = true;
-      state.timer.startedAt = Date.now();
+      state.timer.startedAt = nowMs;
+      state.timer.lastStoppedAt = null;
       state.timer.completedAlerted = false;
       persistTimerState();
       syncTimerLoop();
@@ -5007,6 +5020,7 @@ let openModalStack = [];
       state.timer.elapsedMs = getTimerElapsedMs();
       state.timer.running = false;
       state.timer.startedAt = null;
+      state.timer.lastStoppedAt = Date.now();
       persistTimerState();
       syncTimerLoop();
       updateTimerDisplay();
