@@ -2233,6 +2233,11 @@
   let chartDoughnut = null;
   let chartWeek = null;
   let isFlushing = false;
+  let isPulling = false;
+  let lastPullAt = 0;
+  let lastFullPullAt = 0;
+  const PULL_COOLDOWN_MS = 30000;
+  const FULL_SYNC_INTERVAL_MS = 6 * 3600 * 1000;
   let lastSyncErrorMsg = '';
   let syncStatus = 'synced'; // 'synced' | 'syncing' | 'pending' | 'offline' | 'error'
   let audioCtx = null;
@@ -2871,8 +2876,32 @@ let openModalStack = [];
     }
   }
 
-  async function pullFromServer(silent = true) {
+  function computeDeltaSinceIso() {
+    let maxUpdatedMs = 0;
+    const allRows = [state.profile, ...state.subjects, ...state.sessions];
+    for (const r of allRows) {
+      const t = Date.parse(r?.updated_at || '');
+      if (Number.isFinite(t) && t > maxUpdatedMs) maxUpdatedMs = t;
+    }
+    const lastSyncMs = Date.parse(state.lastSyncedAt || '');
+    const baseMs = maxUpdatedMs > 0
+      ? Math.min(Date.now(), maxUpdatedMs)
+      : (Number.isFinite(lastSyncMs) ? lastSyncMs : Date.now());
+    return new Date(Math.max(0, baseMs - 120000)).toISOString();
+  }
+
+  async function pullFromServer(silent = true, options = {}) {
     if (!sb || !state.user || !navigator.onLine) return false;
+    if (isPulling) return false;
+
+    const forceFull = options.forceFull ?? !silent;
+    const now = Date.now();
+    if (silent && !forceFull && now - lastPullAt < PULL_COOLDOWN_MS) {
+      if (state.queue.length > 0) flushQueue();
+      return true;
+    }
+
+    isPulling = true;
     if (!silent) setSyncStatus('syncing');
 
     try {
@@ -2882,28 +2911,39 @@ let openModalStack = [];
       }
 
       const uid = state.user.id;
+      const useDelta = !forceFull
+        && lastFullPullAt > 0
+        && (now - lastFullPullAt < FULL_SYNC_INTERVAL_MS)
+        && Boolean(state.lastSyncedAt);
+      const sinceIso = useDelta ? computeDeltaSinceIso() : null;
+
+      let subjQuery = sb.from('subjects').select('*').eq('user_id', uid).order('created_at', { ascending: true });
+      if (useDelta) subjQuery = subjQuery.gte('updated_at', sinceIso);
+
       const [profRes, subjRes] = await Promise.all([
         sb.from('profiles').select('*').eq('id', uid).maybeSingle(),
-        sb.from('subjects').select('*').eq('user_id', uid).order('created_at', { ascending: true })
+        subjQuery
       ]);
 
       if (profRes.error) throw profRes.error;
       if (subjRes.error) throw subjRes.error;
 
-      // Pagination des sessions (contourne la limite par défaut de 1000 lignes)
-      const allSessions = [];
+      // Pagination des sessions (complète ou incrémentale selon useDelta)
+      const fetchedSessions = [];
       const pageSize = 1000;
       let from = 0;
       while (true) {
-        const sRes = await sb
+        let sQuery = sb
           .from('sessions')
           .select('*')
           .eq('user_id', uid)
           .order('session_date', { ascending: false })
           .range(from, from + pageSize - 1);
+        if (useDelta) sQuery = sQuery.gte('updated_at', sinceIso);
+        const sRes = await sQuery;
         if (sRes.error) throw sRes.error;
         const rows = sRes.data || [];
-        allSessions.push(...rows);
+        fetchedSessions.push(...rows);
         if (rows.length < pageSize) break;
         from += pageSize;
       }
@@ -2916,11 +2956,14 @@ let openModalStack = [];
         serverProfile = ins.data || np;
       }
 
-      // Appliquer les éventuelles opérations locales encore en attente PAR-DESSUS
+      // Fusion : remplacement total en synchro complète, fusion ciblée en synchro incrémentale
       const pendingOps = state.queue.slice();
       let mergedProfile = serverProfile;
-      const subjMap = new Map((subjRes.data || []).map((s) => [s.id, s]));
-      const sessMap = new Map(allSessions.map((s) => [s.id, s]));
+      const subjMap = useDelta ? new Map(state.subjects.map((s) => [s.id, s])) : new Map();
+      for (const s of (subjRes.data || [])) subjMap.set(s.id, s);
+
+      const sessMap = useDelta ? new Map(state.sessions.map((s) => [s.id, s])) : new Map();
+      for (const s of fetchedSessions) sessMap.set(s.id, s);
 
       for (const op of pendingOps) {
         if (op.table === 'profiles' && op.action === 'upsert') {
@@ -2939,19 +2982,54 @@ let openModalStack = [];
         }
       }
 
+      // Vérifier s'il y a vraiment eu un changement avant de redessiner toute l'interface
+      let hasChanges = !useDelta;
+      if (useDelta) {
+        const prevP = state.profile;
+        if (!prevP || prevP.updated_at !== mergedProfile.updated_at || prevP.theme !== mergedProfile.theme || prevP.display_name !== mergedProfile.display_name) {
+          hasChanges = true;
+        }
+        if (!hasChanges) {
+          const prevSubj = new Map(state.subjects.map((s) => [s.id, s]));
+          if (subjMap.size !== prevSubj.size) hasChanges = true;
+          else {
+            for (const s of subjMap.values()) {
+              const old = prevSubj.get(s.id);
+              if (!old || old.updated_at !== s.updated_at) { hasChanges = true; break; }
+            }
+          }
+        }
+        if (!hasChanges) {
+          const prevSess = new Map(state.sessions.map((s) => [s.id, s]));
+          if (sessMap.size !== prevSess.size) hasChanges = true;
+          else {
+            for (const s of sessMap.values()) {
+              const old = prevSess.get(s.id);
+              if (!old || old.updated_at !== s.updated_at) { hasChanges = true; break; }
+            }
+          }
+        }
+      }
+
+      const completedAt = Date.now();
+      lastPullAt = completedAt;
+      if (!useDelta) lastFullPullAt = completedAt;
+
       state.profile = mergedProfile;
       state.subjects = Array.from(subjMap.values());
       state.sessions = Array.from(sessMap.values());
-      state.lastSyncedAt = new Date().toISOString();
+      state.lastSyncedAt = new Date(completedAt).toISOString();
       lsSet('chronorevision_v5_theme', state.profile.theme === 'dark' ? 'dark' : 'light');
       saveLocalCache();
 
       if (state.queue.length === 0) setSyncStatus('synced');
       else setSyncStatus(navigator.onLine ? 'pending' : 'offline');
 
-      applyThemeAndAccent();
-      decidePostAuthScreen();
-      renderAll();
+      if (hasChanges) {
+        applyThemeAndAccent();
+        decidePostAuthScreen();
+        renderAll();
+      }
       return true;
     } catch (err) {
       if (isNetworkLikeError(err)) {
@@ -2961,6 +3039,8 @@ let openModalStack = [];
         setSyncStatus('error', err.message || 'Lecture impossible');
       }
       return false;
+    } finally {
+      isPulling = false;
     }
   }
 
@@ -4664,6 +4744,8 @@ let openModalStack = [];
       try { await sb.auth.signOut(); } catch (_e) { /* noop */ }
     }
     lsRemove(LAST_USER_KEY);
+    lastPullAt = 0;
+    lastFullPullAt = 0;
     state.user = null;
     state.profile = null;
     state.subjects = [];
@@ -4716,7 +4798,7 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.2';
+  const APP_VERSION = '5.3';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
@@ -5277,9 +5359,12 @@ let openModalStack = [];
       showToast('Mode hors-ligne : tout continue d\'être sauvegardé localement.', 'warning');
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && state.user && navigator.onLine && sb) {
+      if (document.visibilityState === 'visible' && state.user) {
         updateTimerDisplay();
-        pullFromServer(true);
+        if (navigator.onLine && sb) {
+          if (state.queue.length > 0) flushQueue();
+          pullFromServer(true);
+        }
       }
     });
     window.addEventListener('beforeunload', (e) => {
