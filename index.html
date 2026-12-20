@@ -2399,6 +2399,8 @@
   let liveNotifDismissedFor = null; // startedAt (ou lastStoppedAt) de la session dont la notif a été balayée
   let liveNotifDismissedUid = null;
   let liveNotifMsgBound = false;
+  let liveNotifLastBucket = -1;
+  let liveNotifWorker = null;
 
   const state = {
     user: null, // { id, email }
@@ -5978,6 +5980,13 @@ let openModalStack = [];
   }
 
   function bindNotificationEvents() {
+    // Dernière mise à jour fraîche juste avant que la page passe en arrière-plan
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && state.timer && state.timer.running) liveNotifTick(true);
+    });
+    window.addEventListener('pagehide', () => {
+      if (state.timer && state.timer.running) liveNotifTick(true);
+    });
     $('btn-push-enable').addEventListener('click', handleEnablePush);
     $('btn-push-test').addEventListener('click', handlePushTest);
     $('btn-live-notif-show').addEventListener('click', () => {
@@ -6018,12 +6027,28 @@ let openModalStack = [];
     return t.running ? `⏱️ ${clock} · ${name}` : `⏸ En pause · ${clock} · ${name}`;
   }
 
+  // Battement de cœur dans un Worker : les timers d'un Worker ne subissent pas le bridage
+  // des onglets en arrière-plan (setInterval de la page ralenti à 1 s puis 1/min par Chrome).
+  function setLiveHeartbeat(on) {
+    try {
+      if (on && !liveNotifWorker && typeof Worker !== 'undefined' && typeof Blob !== 'undefined') {
+        const code = "let id=null;onmessage=function(e){if(e.data==='start'){if(!id)id=setInterval(function(){postMessage('tick')},2000)}else if(e.data==='stop'){clearInterval(id);id=null}};";
+        liveNotifWorker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+        liveNotifWorker.onmessage = () => { if (state.timer && state.timer.running) liveNotifTick(false); };
+      }
+      if (liveNotifWorker) liveNotifWorker.postMessage(on ? 'start' : 'stop');
+    } catch (_e) {
+      liveNotifWorker = null; // repli : on garde le setInterval de la page
+    }
+  }
+
   // Appelée par updateTimerDisplay : immédiate à chaque changement d'état, puis toutes les 15 s
   function liveNotifTick(force) {
     try {
       const btn = $('btn-live-notif-show');
       if (!state.user || !state.profile) {
         if (btn) btn.classList.add('hidden');
+        setLiveHeartbeat(false);
         if (liveNotifSig !== 'nouser') { liveNotifSig = 'nouser'; closeLiveTimerNotification(); }
         return;
       }
@@ -6038,18 +6063,21 @@ let openModalStack = [];
       const enabled = liveNotifEnabled();
       const hidden = liveNotifDismissedFor !== null;
       const wantShow = active && enabled && !hidden;
+      setLiveHeartbeat(wantShow && Boolean(t.running));
       if (btn) btn.classList.toggle('hidden', !(active && enabled && hidden));
 
       const subjId = ($('timer-subject') && $('timer-subject').value) || t.subjectId || '';
       const sig = [state.user.id, wantShow ? 1 : 0, t.running ? 1 : 0, t.startedAt || 0, subjId, t.running ? 0 : Math.floor((t.elapsedMs || 0) / 1000)].join('|');
       const now = Date.now();
       const changed = sig !== liveNotifSig;
-      const periodic = wantShow && t.running && (now - liveNotifLastAt >= LIVE_NOTIF_REFRESH_MS);
+      const bucket = Math.floor(elapsed / LIVE_NOTIF_REFRESH_MS);
+      const periodic = wantShow && t.running && bucket !== liveNotifLastBucket;
       if (!changed && !force && !periodic) return;
 
       liveNotifSig = sig;
       if (wantShow) {
         liveNotifLastAt = now;
+        liveNotifLastBucket = bucket;
         showLiveTimerNotification();
       } else if (liveNotifShown || changed) {
         closeLiveTimerNotification();
@@ -6116,7 +6144,7 @@ let openModalStack = [];
     });
   }
 
-  const APP_VERSION = '5.9';
+  const APP_VERSION = '5.9.1';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
