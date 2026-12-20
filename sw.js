@@ -3,7 +3,7 @@
  * ============================================================ */
 'use strict';
 
-const CACHE_NAME = 'chronorevision-shell-v1';
+const CACHE_NAME = 'chronorevision-shell-v2';
 
 // Fichiers locaux essentiels (chemins relatifs compatibles Netlify & GitHub Pages)
 const LOCAL_ASSETS = [
@@ -29,7 +29,7 @@ self.addEventListener('install', (event) => {
       LOCAL_ASSETS.map(async (url) => {
         try {
           const res = await fetch(url, { cache: 'reload' });
-          if (res && res.ok) await cache.put(url, res);
+          if (res && res.ok && !res.redirected) await cache.put(url, res);
         } catch (_err) {
           // Ignorer silencieusement si un asset optionnel est temporairement indisponible
         }
@@ -46,7 +46,11 @@ self.addEventListener('install', (event) => {
         }
       })
     );
-    self.skipWaiting();
+    // Activation immédiate uniquement à la 1re installation ;
+    // les mises à jour suivantes attendent le clic sur « Actualiser » (SKIP_WAITING).
+    if (!self.registration.active) {
+      await self.skipWaiting();
+    }
   })());
 });
 
@@ -79,8 +83,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Ne traiter que HTTP/HTTPS
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return;
+  }
+
   // Ne JAMAIS intercepter ni mettre en cache les appels API / Realtime Supabase
   if (url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.supabase.in')) {
+    return;
+  }
+
+  // Ne JAMAIS intercepter ni mettre en cache les vérifications de mise à jour (?vcheck=...)
+  if (url.origin === self.location.origin && url.searchParams.has('vcheck')) {
     return;
   }
 
@@ -90,14 +104,21 @@ self.addEventListener('fetch', (event) => {
       const cache = await caches.open(CACHE_NAME);
       try {
         const netRes = await fetch(req);
-        if (netRes && netRes.ok) {
-          cache.put('./index.html', netRes.clone());
+        if (netRes && netRes.ok && !netRes.redirected) {
+          const copy1 = netRes.clone();
+          const copy2 = netRes.clone();
+          event.waitUntil(
+            Promise.all([
+              cache.put('./index.html', copy1),
+              cache.put('./', copy2)
+            ]).catch(() => {})
+          );
         }
         return netRes;
       } catch (_err) {
         const cached =
-          (await cache.match(req)) ||
           (await cache.match('./index.html')) ||
+          (await cache.match(req)) ||
           (await cache.match('./'));
         if (cached) return cached;
         return new Response(
@@ -121,7 +142,7 @@ self.addEventListener('fetch', (event) => {
     const fetchPromise = fetch(req)
       .then((netRes) => {
         if (netRes && (netRes.ok || netRes.type === 'opaque')) {
-          cache.put(req, netRes.clone());
+          cache.put(req, netRes.clone()).catch(() => {});
         }
         return netRes;
       })
