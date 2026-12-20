@@ -2231,6 +2231,9 @@
   let lastSyncErrorMsg = '';
   let blockedQueueOp = null;
   let syncStatus = 'synced'; // 'synced' | 'syncing' | 'pending' | 'offline' | 'error'
+  let timerSyncDebounceId = null;
+  let isPushingTimer = false;
+  let timerColumnMissing = false;
 
   const state = {
     user: null, // { id, email }
@@ -2256,7 +2259,13 @@
       startedAt: null,
       firstStartedAt: null,
       lastStoppedAt: null,
-      elapsedMs: 0
+      elapsedMs: 0,
+      subjectId: '',
+      workType: 'Cours',
+      chapter: '',
+      notes: '',
+      updatedAt: 0,
+      dirty: false
     }
   };
 
@@ -2977,11 +2986,9 @@ let openModalStack = [];
 
     if (navigator.onLine && sb) {
       // La synchro complète réapplique les opérations restantes de la file par-dessus les données serveur
-      const synced = await pullFromServer(false, { forceFull: true });
-      if (synced && state.queue.length === 0 && !blockedQueueOp) {
+      await pullFromServer(false, { forceFull: true });
+      if (state.queue.length === 0 && !blockedQueueOp) {
         showToast('Opération ignorée · données resynchronisées ✓', 'success');
-      } else if (!synced) {
-        showToast('Opération ignorée · resynchronisation reportée (elle reprendra automatiquement).', 'info');
       } else {
         showToast('Opération ignorée · les opérations restantes restent en attente.', 'info');
       }
@@ -3134,6 +3141,10 @@ let openModalStack = [];
       }
 
       state.profile = mergedProfile;
+      const remoteTimerApplied = applyRemoteTimer(mergedProfile?.active_timer || null);
+      if (!remoteTimerApplied && state.timer.dirty && state.timer.updatedAt > 0) {
+        pushActiveTimerToServer();
+      }
       state.subjects = Array.from(subjMap.values());
       state.sessions = Array.from(sessMap.values());
       state.lastSyncedAt = new Date(completedAt).toISOString();
@@ -3195,6 +3206,11 @@ let openModalStack = [];
     const eventType = payload.eventType;
     const row = eventType === 'DELETE' ? payload.old : payload.new;
     if (!row || !row.id) return;
+
+    // Le chrono distant s'applique toujours immédiatement (il n'est jamais dans la file hors-ligne)
+    if (table === 'profiles' && eventType !== 'DELETE') {
+      applyRemoteTimer(row.active_timer);
+    }
 
     // Ne jamais écraser une modification locale encore en file d'attente
     if (getPendingKeySet().has(`${table}:${row.id}`)) return;
@@ -3384,15 +3400,166 @@ let openModalStack = [];
     return base;
   }
 
-  function persistTimerState() {
+  function buildActiveTimerPayload() {
+    return {
+      running: Boolean(state.timer.running),
+      startedAt: Number.isFinite(Number(state.timer.startedAt)) && Number(state.timer.startedAt) > 0 ? Math.round(Number(state.timer.startedAt)) : null,
+      firstStartedAt: Number.isFinite(Number(state.timer.firstStartedAt)) && Number(state.timer.firstStartedAt) > 0 ? Math.round(Number(state.timer.firstStartedAt)) : null,
+      lastStoppedAt: Number.isFinite(Number(state.timer.lastStoppedAt)) && Number(state.timer.lastStoppedAt) > 0 ? Math.round(Number(state.timer.lastStoppedAt)) : null,
+      elapsedMs: Math.max(0, Math.round(Number(state.timer.elapsedMs) || 0)),
+      subjectId: String(state.timer.subjectId || '').slice(0, 80),
+      workType: WORK_TYPES.includes(state.timer.workType) ? state.timer.workType : 'Cours',
+      chapter: String(state.timer.chapter || '').slice(0, 200),
+      notes: String(state.timer.notes || '').slice(0, 1000),
+      updatedAt: Math.max(0, Math.round(Number(state.timer.updatedAt) || 0))
+    };
+  }
+
+  function normalizeRemoteTimer(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const updatedAt = Math.round(Number(raw.updatedAt) || 0);
+    if (!Number.isFinite(updatedAt) || updatedAt <= 0) return null;
+    const running = Boolean(raw.running);
+    const startedAt = running && Number(raw.startedAt) > 0 ? Math.round(Number(raw.startedAt)) : null;
+    const elapsedMs = Math.max(0, Math.round(Number(raw.elapsedMs) || 0));
+    return {
+      running: running && Boolean(startedAt),
+      startedAt,
+      firstStartedAt: Number(raw.firstStartedAt) > 0
+        ? Math.round(Number(raw.firstStartedAt))
+        : (startedAt ? startedAt - elapsedMs : null),
+      lastStoppedAt: Number(raw.lastStoppedAt) > 0 ? Math.round(Number(raw.lastStoppedAt)) : null,
+      elapsedMs,
+      subjectId: String(raw.subjectId || '').slice(0, 80),
+      workType: WORK_TYPES.includes(raw.workType) ? raw.workType : 'Cours',
+      chapter: String(raw.chapter || '').slice(0, 200),
+      notes: String(raw.notes || '').slice(0, 1000),
+      updatedAt
+    };
+  }
+
+  function syncTimerFieldsFromDom() {
+    state.timer.subjectId = $('timer-subject')?.value || state.timer.subjectId || '';
+    const wt = $('timer-work-type')?.value;
+    state.timer.workType = WORK_TYPES.includes(wt) ? wt : 'Cours';
+    state.timer.chapter = $('timer-chapter')?.value || '';
+    state.timer.notes = $('timer-notes')?.value || '';
+  }
+
+  function applyTimerFieldsToDom() {
+    const subjSel = $('timer-subject');
+    if (subjSel && state.timer.subjectId && Array.from(subjSel.options).some((o) => o.value === state.timer.subjectId)) {
+      subjSel.value = state.timer.subjectId;
+    }
+    const wtSel = $('timer-work-type');
+    if (wtSel && WORK_TYPES.includes(state.timer.workType)) {
+      wtSel.value = state.timer.workType;
+    }
+    const chInput = $('timer-chapter');
+    if (chInput && chInput.value !== state.timer.chapter) chInput.value = state.timer.chapter;
+    const notesInput = $('timer-notes');
+    if (notesInput && notesInput.value !== state.timer.notes) notesInput.value = state.timer.notes;
+    if (subjSel) populateChapterDatalist('chapter-suggestions-timer', subjSel.value);
+  }
+
+  function persistTimerState(options = {}) {
     if (!state.user) return;
-    const payload = Object.assign({}, state.timer, {
-      subjectId: $('timer-subject')?.value || '',
-      workType: $('timer-work-type')?.value || 'Cours',
-      chapter: $('timer-chapter')?.value || '',
-      notes: $('timer-notes')?.value || ''
-    });
+    const { touch = false, sync = false, debounceMs = 0 } = options;
+    syncTimerFieldsFromDom();
+    if (touch) {
+      state.timer.updatedAt = Date.now();
+      state.timer.dirty = true;
+    }
+    const payload = Object.assign(buildActiveTimerPayload(), { dirty: Boolean(state.timer.dirty) });
     lsSet(timerKey(state.user.id), JSON.stringify(payload));
+
+    if (sync) {
+      if (timerSyncDebounceId) {
+        clearTimeout(timerSyncDebounceId);
+        timerSyncDebounceId = null;
+      }
+      pushActiveTimerToServer();
+    } else if (debounceMs > 0) {
+      if (timerSyncDebounceId) clearTimeout(timerSyncDebounceId);
+      timerSyncDebounceId = setTimeout(() => {
+        timerSyncDebounceId = null;
+        pushActiveTimerToServer();
+      }, debounceMs);
+    }
+  }
+
+  async function pushActiveTimerToServer() {
+    if (!sb || !state.user || !navigator.onLine || isPushingTimer || timerColumnMissing) return;
+    if (!state.timer.dirty) return;
+
+    const sentUpdatedAt = state.timer.updatedAt;
+    const payload = buildActiveTimerPayload();
+    isPushingTimer = true;
+    try {
+      const { error } = await sb
+        .from('profiles')
+        .update({ active_timer: payload, updated_at: new Date().toISOString() })
+        .eq('id', state.user.id);
+      if (error) {
+        if (error.code === '42703' || error.code === 'PGRST204') {
+          timerColumnMissing = true;
+          console.warn('Colonne profiles.active_timer absente : exécute la migration SQL pour activer la synchro du chrono.');
+        } else {
+          console.warn('Échec synchro chrono :', error.message || error);
+        }
+        return;
+      }
+      if (state.timer.updatedAt === sentUpdatedAt) {
+        state.timer.dirty = false;
+        lsSet(timerKey(state.user.id), JSON.stringify(Object.assign(buildActiveTimerPayload(), { dirty: false })));
+      }
+    } catch (_e) {
+      // Reste dirty=true : repartira au retour du réseau
+    } finally {
+      isPushingTimer = false;
+    }
+  }
+
+  function applyRemoteTimer(rawRemote) {
+    const remote = normalizeRemoteTimer(rawRemote);
+    if (!remote) return false;
+
+    const localUpdatedAt = Math.round(Number(state.timer.updatedAt) || 0);
+    if (remote.updatedAt < localUpdatedAt) {
+      if (state.timer.dirty && navigator.onLine && sb) pushActiveTimerToServer();
+      return false;
+    }
+    if (remote.updatedAt === localUpdatedAt) {
+      // Même version déjà connue (écho Realtime ou reprise après envoi)
+      if (state.timer.dirty) {
+        state.timer.dirty = false;
+        lsSet(timerKey(state.user.id), JSON.stringify(Object.assign(buildActiveTimerPayload(), { dirty: false })));
+      }
+      return false;
+    }
+
+    if (timerSyncDebounceId) {
+      clearTimeout(timerSyncDebounceId);
+      timerSyncDebounceId = null;
+    }
+
+    state.timer.running = remote.running;
+    state.timer.startedAt = remote.startedAt;
+    state.timer.firstStartedAt = remote.firstStartedAt;
+    state.timer.lastStoppedAt = remote.lastStoppedAt;
+    state.timer.elapsedMs = remote.elapsedMs;
+    state.timer.subjectId = remote.subjectId;
+    state.timer.workType = remote.workType;
+    state.timer.chapter = remote.chapter;
+    state.timer.notes = remote.notes;
+    state.timer.updatedAt = remote.updatedAt;
+    state.timer.dirty = false;
+
+    lsSet(timerKey(state.user.id), JSON.stringify(Object.assign(buildActiveTimerPayload(), { dirty: false })));
+    applyTimerFieldsToDom();
+    syncTimerLoop();
+    updateTimerDisplay();
+    return true;
   }
 
   function restoreTimerState() {
@@ -3404,15 +3571,15 @@ let openModalStack = [];
     state.timer.elapsedMs = Math.max(0, Number(saved.elapsedMs) || 0);
     state.timer.firstStartedAt = Number(saved.firstStartedAt) || (state.timer.startedAt ? state.timer.startedAt - state.timer.elapsedMs : null);
     state.timer.lastStoppedAt = Number(saved.lastStoppedAt) || null;
+    state.timer.subjectId = String(saved.subjectId || '');
+    state.timer.workType = WORK_TYPES.includes(saved.workType) ? saved.workType : 'Cours';
+    state.timer.chapter = String(saved.chapter || '');
+    state.timer.notes = String(saved.notes || '');
+    state.timer.updatedAt = Math.max(0, Math.round(Number(saved.updatedAt) || 0));
+    state.timer.dirty = Boolean(saved.dirty);
 
     renderTimerMeta();
-    if (saved.subjectId && $('timer-subject').querySelector(`option[value="${saved.subjectId}"]`)) {
-      $('timer-subject').value = saved.subjectId;
-    }
-    if (saved.workType && WORK_TYPES.includes(saved.workType)) $('timer-work-type').value = saved.workType;
-    if (saved.chapter) $('timer-chapter').value = saved.chapter;
-    if (saved.notes) $('timer-notes').value = saved.notes;
-
+    applyTimerFieldsToDom();
     syncTimerLoop();
     updateTimerDisplay();
   }
@@ -3425,13 +3592,15 @@ let openModalStack = [];
       sel.innerHTML = '<option value="">— Aucune matière —</option>';
     } else {
       sel.innerHTML = active.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.pole)})</option>`).join('');
-      if (prev && active.some((s) => s.id === prev)) sel.value = prev;
+      const preferred = state.timer.subjectId || prev;
+      if (preferred && active.some((s) => s.id === preferred)) sel.value = preferred;
     }
 
     const workSel = $('timer-work-type');
     if (workSel.options.length === 0) {
       workSel.innerHTML = WORK_TYPES.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join('');
     }
+    if (WORK_TYPES.includes(state.timer.workType)) workSel.value = state.timer.workType;
 
     populateChapterDatalist('chapter-suggestions-timer', sel.value);
 
@@ -3538,16 +3707,16 @@ let openModalStack = [];
     saveLocalCache();
     enqueueOp('sessions', 'upsert', newSession.id, newSession);
 
-    resetTimerInternal();
+    // Effacer les champs texte AVANT la réinitialisation (sinon ils seraient relus depuis le DOM)
     $('timer-chapter').value = '';
     $('timer-notes').value = '';
-    persistTimerState();
+    resetTimerInternal();
     renderAll();
     showToast(`Session enregistrée (${formatDuration(durationMinutes)}) ✓`, 'success');
     return true;
   }
 
-  function resetTimerInternal() {
+  function resetTimerInternal(syncRemote = true) {
     state.timer.running = false;
     state.timer.startedAt = null;
     state.timer.firstStartedAt = null;
@@ -3555,7 +3724,7 @@ let openModalStack = [];
     state.timer.elapsedMs = 0;
     syncTimerLoop();
     updateTimerDisplay();
-    persistTimerState();
+    persistTimerState({ touch: syncRemote, sync: syncRemote });
   }
 
   function renderTodayList() {
@@ -4788,6 +4957,10 @@ let openModalStack = [];
     lastPullAt = 0;
     lastFullPullAt = 0;
     blockedQueueOp = null;
+    if (timerSyncDebounceId) {
+      clearTimeout(timerSyncDebounceId);
+      timerSyncDebounceId = null;
+    }
     state.user = null;
     state.profile = null;
     state.subjects = [];
@@ -4795,6 +4968,11 @@ let openModalStack = [];
     state.queue = [];
     // Le cache de l'utilisateur conserve son drapeau : il est relu à la prochaine connexion (loadLocalCache)
     state.needsFullPull = false;
+    state.timer = {
+      running: false, startedAt: null, firstStartedAt: null, lastStoppedAt: null,
+      elapsedMs: 0, subjectId: '', workType: 'Cours', chapter: '', notes: '',
+      updatedAt: 0, dirty: false
+    };
     closeModal('modal-profile');
     showScreen('auth-screen');
   }
@@ -5107,7 +5285,7 @@ let openModalStack = [];
       state.timer.running = true;
       state.timer.startedAt = nowMs;
       state.timer.lastStoppedAt = null;
-      persistTimerState();
+      persistTimerState({ touch: true, sync: true });
       syncTimerLoop();
       updateTimerDisplay();
     });
@@ -5116,7 +5294,7 @@ let openModalStack = [];
       state.timer.running = false;
       state.timer.startedAt = null;
       state.timer.lastStoppedAt = Date.now();
-      persistTimerState();
+      persistTimerState({ touch: true, sync: true });
       syncTimerLoop();
       updateTimerDisplay();
     });
@@ -5136,10 +5314,15 @@ let openModalStack = [];
 
     $('timer-subject').addEventListener('change', () => {
       populateChapterDatalist('chapter-suggestions-timer', $('timer-subject').value);
-      persistTimerState();
+      persistTimerState({ touch: true, sync: true });
     });
-    ['timer-work-type', 'timer-chapter', 'timer-notes'].forEach((id) => {
-      $(id).addEventListener('input', persistTimerState);
+    $('timer-work-type').addEventListener('change', () => {
+      persistTimerState({ touch: true, sync: true });
+    });
+    ['timer-chapter', 'timer-notes'].forEach((id) => {
+      $(id).addEventListener('input', () => {
+        persistTimerState({ touch: true, debounceMs: 1000 });
+      });
     });
     $('btn-forgot-timer').addEventListener('click', () => openSessionModal(null));
 
@@ -5392,6 +5575,7 @@ let openModalStack = [];
         updateTimerDisplay();
         if (navigator.onLine && sb) {
           if (state.queue.length > 0) flushQueue();
+          if (state.timer.dirty) pushActiveTimerToServer();
           pullFromServer(true);
         }
       }
@@ -5432,11 +5616,12 @@ let openModalStack = [];
     $('btn-reset-runtime-cfg').classList.toggle('hidden', cfg.source !== 'runtime');
     sb = createSupabaseClient(cfg);
 
-    // Rattrapage périodique si des éléments attendent en file d'attente
+    // Rattrapage périodique si des éléments attendent en file d'attente ou un chrono à pousser
     if (!syncIntervalId) {
       syncIntervalId = setInterval(() => {
-        if (state.user && state.queue.length > 0 && navigator.onLine && sb) {
-          flushQueue();
+        if (state.user && (state.queue.length > 0 || state.timer.dirty) && navigator.onLine && sb) {
+          if (state.queue.length > 0) flushQueue();
+          if (state.timer.dirty) pushActiveTimerToServer();
         }
       }, 20000);
     }
