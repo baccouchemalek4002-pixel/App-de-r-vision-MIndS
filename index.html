@@ -2986,9 +2986,11 @@ let openModalStack = [];
 
     if (navigator.onLine && sb) {
       // La synchro complète réapplique les opérations restantes de la file par-dessus les données serveur
-      await pullFromServer(false, { forceFull: true });
-      if (state.queue.length === 0 && !blockedQueueOp) {
+      const synced = await pullFromServer(false, { forceFull: true });
+      if (synced && state.queue.length === 0 && !blockedQueueOp) {
         showToast('Opération ignorée · données resynchronisées ✓', 'success');
+      } else if (!synced) {
+        showToast('Opération ignorée · resynchronisation reportée (elle reprendra automatiquement).', 'info');
       } else {
         showToast('Opération ignorée · les opérations restantes restent en attente.', 'info');
       }
@@ -3492,14 +3494,16 @@ let openModalStack = [];
     if (!sb || !state.user || !navigator.onLine || isPushingTimer || timerColumnMissing) return;
     if (!state.timer.dirty) return;
 
+    const uid = state.user.id;
     const sentUpdatedAt = state.timer.updatedAt;
     const payload = buildActiveTimerPayload();
+    let succeeded = false;
     isPushingTimer = true;
     try {
       const { error } = await sb
         .from('profiles')
         .update({ active_timer: payload, updated_at: new Date().toISOString() })
-        .eq('id', state.user.id);
+        .eq('id', uid);
       if (error) {
         if (error.code === '42703' || error.code === 'PGRST204') {
           timerColumnMissing = true;
@@ -3509,14 +3513,18 @@ let openModalStack = [];
         }
         return;
       }
-      if (state.timer.updatedAt === sentUpdatedAt) {
+      succeeded = true;
+      if (state.user && state.user.id === uid && state.timer.updatedAt === sentUpdatedAt) {
         state.timer.dirty = false;
-        lsSet(timerKey(state.user.id), JSON.stringify(Object.assign(buildActiveTimerPayload(), { dirty: false })));
+        lsSet(timerKey(uid), JSON.stringify(Object.assign(buildActiveTimerPayload(), { dirty: false })));
       }
     } catch (_e) {
       // Reste dirty=true : repartira au retour du réseau
     } finally {
       isPushingTimer = false;
+      if (succeeded && state.user && state.user.id === uid && state.timer.dirty && state.timer.updatedAt !== sentUpdatedAt && !timerSyncDebounceId && navigator.onLine && sb && !timerColumnMissing) {
+        pushActiveTimerToServer();
+      }
     }
   }
 
@@ -4973,6 +4981,10 @@ let openModalStack = [];
       elapsedMs: 0, subjectId: '', workType: 'Cours', chapter: '', notes: '',
       updatedAt: 0, dirty: false
     };
+    if ($('timer-chapter')) $('timer-chapter').value = '';
+    if ($('timer-notes')) $('timer-notes').value = '';
+    syncTimerLoop();
+    updateTimerDisplay();
     closeModal('modal-profile');
     showScreen('auth-screen');
   }
@@ -5578,6 +5590,13 @@ let openModalStack = [];
           if (state.timer.dirty) pushActiveTimerToServer();
           pullFromServer(true);
         }
+      } else if (document.visibilityState === 'hidden' && state.user && state.timer.dirty && navigator.onLine && sb) {
+        // Envoi immédiat avant verrouillage du téléphone (ex. note tapée à l'instant)
+        if (timerSyncDebounceId) {
+          clearTimeout(timerSyncDebounceId);
+          timerSyncDebounceId = null;
+        }
+        pushActiveTimerToServer();
       }
     });
     window.addEventListener('beforeunload', (e) => {
