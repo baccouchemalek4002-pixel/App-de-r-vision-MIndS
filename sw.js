@@ -3,7 +3,7 @@
  * ============================================================ */
 'use strict';
 
-const CACHE_NAME = 'chronorevision-shell-v4';
+const CACHE_NAME = 'chronorevision-shell-v5';
 
 // Fichiers locaux essentiels (chemins relatifs compatibles Netlify & GitHub Pages)
 const LOCAL_ASSETS = [
@@ -100,11 +100,24 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil((async () => {
-    const targetUrl = new URL('./', self.registration.scope).href;
+    const scopeUrl = new URL('./', self.registration.scope).href;
+    // Respecte l'URL transportée par la notification, sans jamais sortir du scope de l'appli
+    let targetUrl = scopeUrl;
+    try {
+      const rel = event.notification.data && event.notification.data.url;
+      const candidate = new URL(String(rel || './'), scopeUrl).href;
+      if (candidate.startsWith(scopeUrl)) targetUrl = candidate;
+    } catch (_err) { /* repli : racine de l'appli */ }
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of all) {
-      if (client.url && client.url.startsWith(targetUrl) && 'focus' in client) {
-        try { return await client.focus(); } catch (_err) { /* on tente l'ouverture */ }
+      if (client.url && client.url.startsWith(scopeUrl) && 'focus' in client) {
+        try {
+          const focused = await client.focus();
+          if (targetUrl !== scopeUrl && focused && 'navigate' in focused) {
+            try { await focused.navigate(targetUrl); } catch (_e) { /* noop */ }
+          }
+          return focused;
+        } catch (_err) { /* on tente l'ouverture */ }
       }
     }
     if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
