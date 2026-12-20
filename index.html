@@ -1088,6 +1088,10 @@
     }
 
 /* ---------- Modals ---------- */
+    html:has(.modal-backdrop:not(.hidden)),
+    body:has(.modal-backdrop:not(.hidden)) {
+      overflow: hidden;
+    }
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -1098,11 +1102,13 @@
       align-items: center;
       justify-content: center;
       padding: 16px;
-      overflow-y: auto;
+      overflow: hidden;
+      overscroll-behavior: contain;
     }
     .modal {
       width: 100%;
       max-width: 520px;
+      max-height: 92vh;
       max-height: 92dvh;
       display: flex;
       flex-direction: column;
@@ -1112,8 +1118,16 @@
       box-shadow: var(--shadow-lg);
       overflow: hidden;
     }
+    .modal > form {
+      display: flex;
+      flex-direction: column;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
+    }
     .modal-lg { max-width: 600px; }
     .modal-header {
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1127,13 +1141,17 @@
       margin: 0;
     }
     .modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
       padding: 18px 20px;
       overflow-y: auto;
+      overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
       gap: 14px;
     }
     .modal-footer {
+      flex-shrink: 0;
       padding: 14px 20px;
       border-top: 1px solid var(--border);
       display: flex;
@@ -1143,7 +1161,6 @@
       flex-wrap: wrap;
       background: var(--surface-2);
     }
-
     .checkbox-row {
       display: flex;
       align-items: flex-start;
