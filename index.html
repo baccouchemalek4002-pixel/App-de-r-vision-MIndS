@@ -1379,6 +1379,14 @@
         background: var(--accent-soft);
       }
       .nav-mobile-btn .m-icon { font-size: 1.18rem; line-height: 1; }
+      .nav-mobile-dot {
+        position: absolute;
+        top: 6px;
+        left: calc(50% + 9px);
+        width: 7px;
+        height: 7px;
+        pointer-events: none;
+      }
       main.app-main {
         padding-bottom: calc(var(--nav-mobile-h) + env(safe-area-inset-bottom) + 26px);
       }
@@ -1815,6 +1823,7 @@
       <button type="button" class="nav-mobile-btn active" role="tab" data-tab="timer" aria-selected="true">
         <span class="m-icon">⏱️</span>
         <span>Minuteur</span>
+        <span class="timer-live-dot nav-mobile-dot hidden" id="nav-timer-dot-mobile" aria-hidden="true"></span>
       </button>
       <button type="button" class="nav-mobile-btn" role="tab" data-tab="dashboard" aria-selected="false">
         <span class="m-icon">📊</span>
@@ -2234,6 +2243,7 @@
     dashPeriod: 'week',
     chartGroup: 'subject',
     trashOpen: false,
+    needsFullPull: false, // true = prochaine synchro obligatoirement complète (réconciliation après opération ignorée)
     editingSubjectId: null,
     editingSessionId: null,
     sessionInputMode: 'duration', // 'duration' | 'range'
@@ -2616,7 +2626,8 @@ let openModalStack = [];
       profile: state.profile,
       subjects: state.subjects,
       sessions: state.sessions,
-      lastSyncedAt: state.lastSyncedAt
+      lastSyncedAt: state.lastSyncedAt,
+      needsFullPull: Boolean(state.needsFullPull)
     };
     lsSet(cacheKey(state.user.id), JSON.stringify(payload));
   }
@@ -2628,11 +2639,13 @@ let openModalStack = [];
       state.subjects = Array.isArray(raw.subjects) ? raw.subjects : [];
       state.sessions = Array.isArray(raw.sessions) ? raw.sessions : [];
       state.lastSyncedAt = raw.lastSyncedAt || null;
+      state.needsFullPull = Boolean(raw.needsFullPull);
     } else {
       state.profile = defaultProfile(uid);
       state.subjects = [];
       state.sessions = [];
       state.lastSyncedAt = null;
+      state.needsFullPull = false;
     }
     const q = safeJsonParse(lsGet(queueKey(uid)), []);
     state.queue = Array.isArray(q) ? q : [];
@@ -2955,26 +2968,27 @@ let openModalStack = [];
     }
     blockedQueueOp = null;
     lastSyncErrorMsg = '';
+
+    // Réconciliation : l'élément ignoré doit disparaître de l'écran, même si la synchro est reportée
+    state.needsFullPull = true;
+    lastFullPullAt = 0;
     saveQueue();
-    if (state.queue.length > 0) {
-      if (navigator.onLine && sb) {
-        await flushQueue(true);
-        if (state.queue.length === 0 && !blockedQueueOp) {
-          await pullFromServer(false, { forceFull: true });
-          showToast('Opération ignorée · file restante synchronisée ✓', 'success');
-        }
+    saveLocalCache();
+
+    if (navigator.onLine && sb) {
+      // La synchro complète réapplique les opérations restantes de la file par-dessus les données serveur
+      await pullFromServer(false, { forceFull: true });
+      if (state.queue.length === 0 && !blockedQueueOp) {
+        showToast('Opération ignorée · données resynchronisées ✓', 'success');
       } else {
-        setSyncStatus('offline');
-        showToast('Opération ignorée. Les suivantes partiront au retour du réseau.', 'info');
+        showToast('Opération ignorée · les opérations restantes restent en attente.', 'info');
       }
     } else {
-      setSyncStatus(navigator.onLine ? 'synced' : 'offline');
-      if (navigator.onLine && sb) {
-        await pullFromServer(false, { forceFull: true });
-      }
-      showToast('Opération ignorée et file débloquée ✓', 'info');
+      setSyncStatus('offline');
+      showToast('Opération ignorée. L\'élément peut rester affiché temporairement ; il sera nettoyé dès le retour du réseau.', 'info');
     }
   }
+
   function computeDeltaSinceIso() {
     let maxUpdatedMs = 0;
     const allRows = [state.profile, ...state.subjects, ...state.sessions];
@@ -2993,7 +3007,7 @@ let openModalStack = [];
     if (!sb || !state.user || !navigator.onLine) return false;
     if (isPulling) return false;
 
-    const forceFull = options.forceFull ?? !silent;
+    const forceFull = Boolean(options.forceFull ?? !silent) || state.needsFullPull;
     const now = Date.now();
     if (silent && !forceFull && now - lastPullAt < PULL_COOLDOWN_MS) {
       if (state.queue.length > 0) flushQueue();
@@ -3112,7 +3126,10 @@ let openModalStack = [];
 
       const completedAt = Date.now();
       lastPullAt = completedAt;
-      if (!useDelta) lastFullPullAt = completedAt;
+      if (!useDelta) {
+        lastFullPullAt = completedAt;
+        state.needsFullPull = false; // réconciliation effectuée : le fantôme est nettoyé
+      }
 
       state.profile = mergedProfile;
       state.subjects = Array.from(subjMap.values());
@@ -3430,6 +3447,7 @@ let openModalStack = [];
 
     wrap.classList.toggle('running', state.timer.running);
     $('nav-timer-dot-desktop').classList.toggle('hidden', !state.timer.running);
+    $('nav-timer-dot-mobile')?.classList.toggle('hidden', !state.timer.running);
 
     ring.classList.toggle('stopwatch-spin', state.timer.running);
     ring.setAttribute('stroke-dasharray', state.timer.running ? '160 530' : String(RING_CIRCUMFERENCE));
@@ -4773,6 +4791,8 @@ let openModalStack = [];
     state.subjects = [];
     state.sessions = [];
     state.queue = [];
+    // Le cache de l'utilisateur conserve son drapeau : il est relu à la prochaine connexion (loadLocalCache)
+    state.needsFullPull = false;
     closeModal('modal-profile');
     showScreen('auth-screen');
   }
@@ -4820,7 +4840,7 @@ let openModalStack = [];
     showToast('Espace prêt ! Crée ta première matière.', 'info');
   }
 
-  const APP_VERSION = '5.5';
+  const APP_VERSION = '5.6';
   let swInitialized = false;
   let waitingSw = null;
   let swReg = null;
